@@ -1,0 +1,6 @@
+{
+  "rollover_hour": 4,
+  "card_order": "chronological",
+  "show_deck_name": true,
+  "sound_enabled": true
+}

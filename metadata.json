@@ -1,0 +1,6 @@
+{
+  "name": "Anki Day Review",
+  "description": "Herramienta de repaso adicional diario de tarjetas estudiadas sin alterar el algoritmo de repetición espaciada (FSRS/SM-2), intervalos ni historial oficial.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Anki Day Review",
+  "package": "anki_day_review",
+  "version": "1.0.0",
+  "min_point_version": 50,
+  "max_point_version": 999,
+  "human_version": "1.0.0",
+  "author": "Anki Day Review Team",
+  "homepage": "https://github.com/ankidayreview/anki-day-review"
+}
