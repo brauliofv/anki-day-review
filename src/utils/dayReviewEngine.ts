@@ -5,12 +5,18 @@
  * 100% de solo lectura sobre el planificador y revlog.
  */
 
+import JSZip from 'jszip';
+
 export interface AnkiCard {
   id: number;
   nid: number;
   deckName: string;
   front: string;
   back: string;
+  pronunciation?: string;
+  definition?: string;
+  example?: string;
+  audioText?: string;
   isCloze?: boolean;
   clozeOrdinal?: number;
   imageUrl?: string;
@@ -152,11 +158,14 @@ export function getSampleDeck(): { cards: AnkiCard[]; revlog: RevlogRecord[] } {
     {
       id: 101,
       nid: 1,
-      deckName: "Farmacología y Medicina",
-      front: "El mecanismo de acción del {{c1::omeprazol::fármaco}} consiste en la inhibición irreversible de la bomba {{c2::H+/K+-ATPasa}} en las células parietales gástricas.",
-      back: "Efecto: Disminuye la secreción de ácido clorhídrico en el estómago. Indicado en úlcera péptica y reflujo gastroesofágico (ERGE).",
-      isCloze: true,
-      clozeOrdinal: 1,
+      deckName: "4000 Essential English Words",
+      front: "abandon",
+      pronunciation: "/əˈbændən/",
+      audioText: "abandon",
+      audioLabel: "abandon_us.mp3",
+      definition: "To leave a place, thing, or person forever, or to give up control.",
+      example: "The captain refused to <strong>abandon</strong> the sinking ship until all passengers were safe.",
+      back: "<strong>abandon</strong> <span style='color:#10b981;'>/əˈbændən/</span> (verb)<br><br><strong>Definición:</strong> Abandonar, desamparar, renunciar.<br><br><strong>Ejemplo:</strong> <em>\"The captain refused to abandon the sinking ship until all passengers were safe.\"</em><br><br><span style='font-size:12px; color:#6b7280;'>Sinónimos: leave behind, forsake, desert</span>",
       due: 120,
       ivl: 14,
       factor: 2500,
@@ -168,9 +177,14 @@ export function getSampleDeck(): { cards: AnkiCard[]; revlog: RevlogRecord[] } {
     {
       id: 102,
       nid: 2,
-      deckName: "Neurología & Anatomía",
-      front: "¿Cuál es el principal neurotransmisor inhibidor del sistema nervioso central en el encéfalo?",
-      back: "GABA (Ácido gamma-aminobutírico). En la médula espinal el principal inhibidor es la glicina.",
+      deckName: "Z-INGLES-2023 🎓 🇺🇸",
+      front: "resilient",
+      pronunciation: "/rɪˈzɪl.jənt/",
+      audioText: "resilient",
+      audioLabel: "resilient_us.mp3",
+      definition: "Able to recover quickly from difficult conditions or adversity.",
+      example: "Children are often remarkably <strong>resilient</strong> in the face of change.",
+      back: "<strong>resilient</strong> <span style='color:#10b981;'>/rɪˈzɪl.jənt/</span> (adjective)<br><br><strong>Traducción:</strong> Resiliente, resistente, capaz de recuperarse.<br><br><strong>Contexto:</strong> <em>\"Children are often remarkably resilient in the face of change.\"</em>",
       due: 105,
       ivl: 21,
       factor: 2600,
@@ -182,10 +196,14 @@ export function getSampleDeck(): { cards: AnkiCard[]; revlog: RevlogRecord[] } {
     {
       id: 103,
       nid: 3,
-      deckName: "Kanji y Léxico Japonés",
-      front: "Kanji: 記憶<br><span style='font-size:14px; color:#6b7280;'>¿Lectura on'yomi y significado?</span>",
-      back: "Lectura: <strong>きおく (kioku)</strong><br>Significado: Memoria, recuerdo.<br>Ejemplo: 記憶に残る (permanecer en la memoria).",
-      audioLabel: "kioku_pronunciation.mp3",
+      deckName: "MINADO Vocabulario",
+      front: "<ruby>記憶<rt>きおく</rt></ruby><br><span style='font-size:13px; color:#60a5fa;'>Léxico japonés • N3</span>",
+      pronunciation: "kioku / きおく",
+      audioText: "きおく",
+      audioLabel: "kioku_native.mp3",
+      definition: "Recuerdo, memoria, retención.",
+      example: "<ruby>彼女<rt>かのじょ</rt></ruby>の<ruby>記憶<rt>きおく</rt></ruby>は<ruby>素晴<rt>すば</rt>らしい (Su memoria es maravillosa).",
+      back: "<strong>Lectura:</strong> きおく (kioku)<br><strong>Significado:</strong> Memoria, retención mental.<br><br><strong>Ejemplo de minado:</strong><br><ruby>彼女<rt>かのじょ</rt></ruby>の<ruby>記憶<rt>きおく</rt></ruby>は<ruby>素晴<rt>すば</rt>らしい。<br><em>(Su memoria es extraordinaria.)</em>",
       due: 95,
       ivl: 7,
       factor: 2350,
@@ -197,11 +215,11 @@ export function getSampleDeck(): { cards: AnkiCard[]; revlog: RevlogRecord[] } {
     {
       id: 104,
       nid: 4,
-      deckName: "Derecho & Filosofía",
-      front: "¿En qué consiste el principio de {{c1::legalidad::principio}} en el derecho penal?",
-      back: "<em>Nullum crimen, nulla poena sine praevia lege</em>: nadie puede ser condenado ni sancionado por acciones u omisiones que en el momento de producirse no constituyan delito según la legislación vigente.",
-      isCloze: true,
-      clozeOrdinal: 1,
+      deckName: "ANATOMIA ⚕",
+      front: "¿Qué estructura anatómica atraviesa el foramen espinoso del hueso esfenoides?",
+      definition: "Agujero de la base del cráneo en el ala mayor del esfenoides.",
+      example: "Su lesión en fracturas pterionales produce hematoma epidural.",
+      back: "<strong>Respuesta:</strong> La arteria meníngea media y el ramo meníngeo del nervio mandibular (V3).<br><br><span style='color:#ef4444; font-weight:600;'>Importancia clínica:</span> En traumatismos craneales en la región pterion, su rotura causa hematoma epidural de rápida evolución.",
       due: 110,
       ivl: 30,
       factor: 2700,
@@ -213,9 +231,10 @@ export function getSampleDeck(): { cards: AnkiCard[]; revlog: RevlogRecord[] } {
     {
       id: 105,
       nid: 5,
-      deckName: "Biología Celular",
-      front: "Estructura de la mitocondria y fosforilación oxidativa",
-      back: "Los complejos de la cadena respiratoria se localizan en la membrana mitocondrial interna, generando el gradiente electroquímico de protones en el espacio intermembrana.",
+      deckName: "Diseño de modas 👗",
+      front: "Diferencia de silueta: <strong>Évasé</strong> vs <strong>Peplum</strong>",
+      definition: "Cortes de patronaje y caída estructural de prendas.",
+      back: "• <strong>Évasé (A-Line):</strong> Se ensancha progresivamente hacia el bajo sin frunces bruscos.<br>• <strong>Peplum:</strong> Volante o sobrefalda corta que nace ceñida a la cintura destacando la cadera.",
       due: 130,
       ivl: 45,
       factor: 2800,
@@ -283,4 +302,320 @@ export function getSampleDeck(): { cards: AnkiCard[]; revlog: RevlogRecord[] } {
   ];
 
   return { cards, revlog };
+}
+
+/**
+ * Analizador robusto de archivos exportados por Anki en texto plano (.txt, .tsv).
+ * Soporta:
+ * 1. Delimitación estricta por tabulación (estándar de Anki)
+ * 2. Campos multilínea encerrados en comillas ("...") según RFC 4180
+ * 3. Etiquetas HTML con punto y coma (CSS inline, &nbsp;) sin fragmentar tarjetas
+ * 4. Metadatos de cabecera de Anki (#separator:tab, #html:true, etc.)
+ */
+export function parseAnkiTsvRecords(rawText: string): string[][] {
+  const records: string[][] = [];
+  let currentRecord: string[] = [];
+  let currentField = '';
+  let inQuotes = false;
+  let i = 0;
+
+  // Normalizar saltos de línea
+  const text = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+  // Detectar si el archivo usa tabulaciones (\t)
+  const hasTabs = text.includes('\t');
+
+  let fieldStartedWithQuote = false;
+
+  while (i < text.length) {
+    const char = text[i];
+    const nextChar = text[i + 1];
+
+    if (inQuotes) {
+      if (char === '"' && nextChar === '"') {
+        // Comillas dobles escapadas dentro de un campo entrecomillado
+        currentField += '"';
+        i += 2;
+        continue;
+      } else if (char === '"') {
+        // Fin del bloque entrecomillado
+        inQuotes = false;
+        fieldStartedWithQuote = false;
+        i++;
+        continue;
+      } else {
+        currentField += char;
+        i++;
+        continue;
+      }
+    }
+
+    // Solo se inicia entrecomillado si la comilla está al puro inicio del campo
+    if (char === '"' && currentField.length === 0) {
+      inQuotes = true;
+      fieldStartedWithQuote = true;
+      i++;
+      continue;
+    }
+
+    // Delimitador de campo: tabulación obligatoria si existen tabs en el archivo
+    if (char === '\t' || (!hasTabs && char === '|')) {
+      currentRecord.push(currentField);
+      currentField = '';
+      fieldStartedWithQuote = false;
+      i++;
+      continue;
+    }
+
+    // Salto de línea fuera de comillas = fin de registro de tarjeta
+    if (char === '\n') {
+      currentRecord.push(currentField);
+      currentField = '';
+      
+      // Filtrar cabeceras de comentarios de Anki (#separator:tab, etc.)
+      const firstField = currentRecord[0]?.trim() || '';
+      if (currentRecord.length > 0 && !firstField.startsWith('#') && currentRecord.some((f) => f.trim().length > 0)) {
+        records.push(currentRecord);
+      }
+      currentRecord = [];
+      i++;
+      continue;
+    }
+
+    currentField += char;
+    i++;
+  }
+
+  // Último registro si no termina en \n
+  if (currentField.length > 0 || currentRecord.length > 0) {
+    currentRecord.push(currentField);
+    const firstField = currentRecord[0]?.trim() || '';
+    if (currentRecord.length > 0 && !firstField.startsWith('#') && currentRecord.some((f) => f.trim().length > 0)) {
+      records.push(currentRecord);
+    }
+  }
+
+  return records;
+}
+
+/**
+ * Importador de mazos ligeros (admite texto tabulado de Anki .txt, TSV o JSON)
+ * para que el usuario pueda probar sus propios mazos en el simulador sin fragmentación.
+ */
+export function importLightweightDeck(rawInput: string, deckName: string = "Mazo Personalizado"): AnkiCard[] {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return [];
+
+  // 1. Intentar parsear como JSON si viene en ese formato
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.map((item, idx) => ({
+          id: item.id || Date.now() + idx,
+          nid: item.nid || idx + 1,
+          deckName: item.deckName || deckName,
+          front: item.front || item.pregunta || item.word || "Sin pregunta",
+          back: item.back || item.respuesta || item.meaning || "Sin respuesta",
+          pronunciation: item.pronunciation || item.ipa || "",
+          definition: item.definition || "",
+          example: item.example || "",
+          audioText: item.audioText || item.front || "",
+          due: 100,
+          ivl: 1,
+          factor: 2500,
+          reps: 1,
+          lapses: 0,
+          queue: 2,
+          type: 2,
+        }));
+      }
+    } catch {
+      // Continuar con parser de texto
+    }
+  }
+
+  // 2. Parsear mediante el analizador robusto de TSV de Anki
+  const records = parseAnkiTsvRecords(trimmed);
+  const cards: AnkiCard[] = [];
+
+  records.forEach((fields, idx) => {
+    if (fields.length === 0) return;
+
+    let front = fields[0]?.trim() || `Tarjeta ${idx + 1}`;
+    let back = fields[1]?.trim() || "";
+    let pronunciation = fields[2]?.trim() || "";
+    let example = fields[3]?.trim() || "";
+
+    // Si solo hay un campo y contiene un separador manual, extraer
+    if (fields.length === 1 && !back) {
+      if (front.includes(" - ")) {
+        const parts = front.split(" - ");
+        front = parts[0].trim();
+        back = parts.slice(1).join(" - ").trim();
+      } else {
+        back = "Respuesta";
+      }
+    }
+
+    // Extraer audio si existe [sound:...] sin romper el texto
+    const soundMatch = front.match(/\[sound:(.*?)\]/) || back.match(/\[sound:(.*?)\]/);
+    const audioLabel = soundMatch ? soundMatch[1] : undefined;
+
+    // Limpiar etiquetas de sonido del HTML visible si se desea
+    const cleanFront = front.replace(/\[sound:.*?\]/g, '').trim();
+    const cleanBack = back.replace(/\[sound:.*?\]/g, '').trim();
+
+    // Texto limpio para síntesis de voz (sin HTML)
+    const audioText = cleanFront.replace(/<[^>]*>/g, '').trim();
+
+    cards.push({
+      id: Date.now() + idx,
+      nid: idx + 1,
+      deckName,
+      front: cleanFront,
+      back: cleanBack,
+      pronunciation,
+      example,
+      audioLabel,
+      audioText,
+      due: 100,
+      ivl: 1,
+      factor: 2500,
+      reps: 1,
+      lapses: 0,
+      queue: 2,
+      type: 2,
+    });
+  });
+
+  return cards;
+}
+
+export interface DeckParseResult {
+  cards: AnkiCard[];
+  deckName: string;
+  count: number;
+  format: string;
+  isV3Package?: boolean;
+  userNotice?: string;
+}
+
+/**
+ * Procesa archivos .apkg (paquete Anki ZIP) o .txt/.tsv para cargarlos en el simulador.
+ * Detecta paquetes modernos con compresión zstd (v3 de Anki 24/26) y orienta al usuario.
+ */
+export async function parseApkgOrTextDeck(
+  file: File,
+  fallbackDeckName: string = "Mazo Importado"
+): Promise<DeckParseResult> {
+  const fileName = file.name.toLowerCase();
+
+  // 1. Archivo .apkg (ZIP de Anki con SQLite interno)
+  if (fileName.endsWith('.apkg') || fileName.endsWith('.zip')) {
+    try {
+      const zip = await JSZip.loadAsync(file);
+      const deckName = file.name.replace(/\.[^/.]+$/, "");
+
+      // Verificar si contiene collection.anki21b (formato v3 zstd de Anki 24.x y 26.x)
+      const isZstdV3 = Boolean(zip.file("collection.anki21b"));
+
+      // Extraer base de datos collection.anki21 o collection.anki2
+      const ankiDbFile = zip.file("collection.anki21") || zip.file("collection.anki2");
+      if (ankiDbFile) {
+        const buffer = await ankiDbFile.async("uint8array");
+        const text = new TextDecoder("utf-8", { fatal: false }).decode(buffer);
+
+        // Comprobar si el archivo sólo contiene el mensaje de compatibilidad de Anki
+        const isCompatibilityStub =
+          text.includes("This file requires a newer version of Anki") ||
+          text.includes("requiere una versión más reciente") ||
+          isZstdV3;
+
+        if (isCompatibilityStub) {
+          return {
+            cards: [],
+            deckName,
+            count: 0,
+            format: '.apkg (Formato moderno Anki 26 v3)',
+            isV3Package: true,
+            userNotice:
+              'Este archivo .apkg fue exportado con la compresión binaria v3 (zstandard) de Anki 26.x. ' +
+              'Para visualizar tus tarjetas con 100% de fidelidad en este simulador web, ve a Anki de escritorio: ' +
+              'Archivo → Exportar → Formato: "Notas en texto plano (.txt)", y sube ese archivo .txt aquí.'
+          };
+        }
+
+        // Si es un paquete tradicional con delimitador 0x1f
+        const rawChunks = text.split("\x1f");
+        const cards: AnkiCard[] = [];
+
+        for (let i = 0; i < rawChunks.length - 1; i += 2) {
+          let front = rawChunks[i]?.trim();
+          let back = rawChunks[i + 1]?.trim();
+
+          // Limpiar cabeceras binarias
+          front = front.replace(/^[\x00-\x1f\x7f-\x9f]+/, '').slice(-500);
+          back = back.replace(/[\x00-\x1f\x7f-\x9f]+$/, '').slice(0, 800);
+
+          if (
+            front.length > 1 &&
+            back.length > 1 &&
+            !front.includes("sqlite_stat") &&
+            !front.includes("CREATE TABLE") &&
+            !front.includes("requires a newer version")
+          ) {
+            const soundMatch = front.match(/\[sound:(.*?)\]/) || back.match(/\[sound:(.*?)\]/);
+            cards.push({
+              id: Date.now() + cards.length,
+              nid: cards.length + 1,
+              deckName,
+              front: front.replace(/\[sound:.*?\]/g, ''),
+              back: back.replace(/\[sound:.*?\]/g, ''),
+              audioLabel: soundMatch ? soundMatch[1] : undefined,
+              audioText: front.replace(/<[^>]*>/g, '').trim(),
+              due: 100,
+              ivl: 1,
+              factor: 2500,
+              reps: 1,
+              lapses: 0,
+              queue: 2,
+              type: 2,
+            });
+            if (cards.length >= 100) break;
+          }
+        }
+
+        if (cards.length > 0) {
+          return { cards, deckName, count: cards.length, format: '.apkg (Paquete Clásico Anki)' };
+        }
+      }
+
+      if (isZstdV3) {
+        return {
+          cards: [],
+          deckName,
+          count: 0,
+          format: '.apkg (Anki v3 zstd)',
+          isV3Package: true,
+          userNotice:
+            'Tu .apkg utiliza compresión zstd moderna de Anki 26.x. ' +
+            'Por favor exporta en Anki como "Notas en texto plano (.txt)" para probarlo de inmediato en el simulador.'
+        };
+      }
+    } catch (e) {
+      console.warn("Fallo lectura .apkg como zip, intentando como texto plano", e);
+    }
+  }
+
+  // 2. Archivo de texto plano (.txt, .tsv, .csv)
+  const text = await file.text();
+  const deckName = file.name.replace(/\.[^/.]+$/, "") || fallbackDeckName;
+  const cards = importLightweightDeck(text, deckName);
+  return {
+    cards,
+    deckName,
+    count: cards.length,
+    format: fileName.endsWith('.apkg') ? '.apkg' : '.txt / .tsv (Notas de Anki)'
+  };
 }

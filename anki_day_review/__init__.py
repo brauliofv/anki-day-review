@@ -9,6 +9,7 @@ iniciar el repaso seguro de las tarjetas estudiadas hoy.
 import sys
 import os
 import time
+from typing import Optional, List, Dict, Any
 
 try:
     from aqt import mw
@@ -75,13 +76,13 @@ def get_ankis_day_cutoff() -> int:
     return calculate_day_cutoff(now, rollover_hour=rollover)
 
 
-def launch_day_review():
+def launch_day_review(deck_id: Optional[int] = None):
     """
     Ejecuta el flujo de repaso adicional del día:
     1. Verifica que haya una colección abierta.
     2. Identifica tarjetas estudiadas hoy mediante consulta de solo lectura a revlog.
-    3. Si no hay tarjetas, muestra mensaje amigable.
-    4. Abre la ventana de repaso seguro.
+    3. Si se accede desde un mazo específico, filtra por ese mazo y sus submazos.
+    4. Abre la ventana de repaso seguro con el renderizado nativo de Anki.
     """
     if not ANKI_ENVIRONMENT or not mw.col:
         return
@@ -91,9 +92,27 @@ def launch_day_review():
     config = get_config()
     order = config.get("card_order", "chronological")
 
-    # 2. Consultar revlog (SOLO LECTURA)
-    # revlog.id >= (day_cutoff_ts * 1000)
-    card_ids = get_studied_cards_today(mw.col.db, day_cutoff_ts, order=order)
+    # Si se invoca desde la vista de un mazo, filtrar por ese mazo y submazos
+    deck_ids = None
+    if deck_id:
+        try:
+            deck_ids = mw.col.decks.deck_and_child_ids(deck_id)
+        except Exception:
+            deck_ids = [deck_id]
+
+    card_ids = get_studied_cards_today(mw.col.db, day_cutoff_ts, order=order, deck_ids=deck_ids)
+
+    # Si en este mazo concreto no hay tarjetas hoy pero sí en otros mazos, avisar amablemente
+    if not card_ids and deck_ids:
+        all_card_ids = get_studied_cards_today(mw.col.db, day_cutoff_ts, order=order)
+        if all_card_ids:
+            showInfo(
+                f"No has estudiado tarjetas en este mazo hoy.\n\n"
+                f"Sin embargo, has estudiado {len(all_card_ids)} tarjeta(s) en otros mazos hoy.\n\n"
+                "Para repasar todas las tarjetas de hoy de cualquier mazo, usa el menú Herramientas -> Repasar tarjetas de hoy o el atajo Ctrl+Alt+R.",
+                title="Anki Day Review"
+            )
+            return
 
     if not card_ids:
         showInfo(
@@ -104,29 +123,78 @@ def launch_day_review():
         )
         return
 
-    # 3. Auditoría de seguridad previa (opcional para depuración o verificación)
-    # pre_audit = compute_collection_checksum(mw.col.db)
-
     # 4. Abrir la interfaz de repaso seguro
     dialog = DayReviewDialog(mw, mw.col, card_ids, config)
     dialog.exec()
 
-    # 5. Notificación sutil al usuario
-    tooltip("Sesión de repaso adicional finalizada. Tu programación de Anki permanece intacta.")
-
 
 def init_addon():
-    """Registra la acción en el menú y atajos cuando Anki arranca."""
+    """Registra la acción en el menú, el atajo global y el botón visible al acceder a un mazo."""
     if not ANKI_ENVIRONMENT:
         return
 
-    # Acción en el menú 'Herramientas'
+    # 1. Acción en el menú 'Herramientas'
     action = QAction("Repasar tarjetas de hoy (Anki Day Review)", mw)
     action.setShortcut(QKeySequence("Ctrl+Alt+R"))
-    action.triggered.connect(launch_day_review)
+    try:
+        from PyQt6.QtCore import Qt
+        action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+    except Exception:
+        try:
+            from PyQt5.QtCore import Qt
+            action.setShortcutContext(Qt.ApplicationShortcut)
+        except Exception:
+            pass
+
+    action.triggered.connect(lambda: launch_day_review())
     mw.form.menuTools.addAction(action)
+    mw.addAction(action)  # Atajo global desde cualquier ventana de Anki
+
+    # 2. Inyectar botón visible SOLAMENTE cuando se accede a un mazo (Overview)
+    try:
+        from aqt import gui_hooks
+
+        button_html = """
+        <div style="text-align: center; margin: 20px auto; clear: both;" id="anki-day-review-container">
+            <button style="background-color: #2563eb; color: #ffffff; border: none; padding: 10px 24px; 
+                           font-size: 14px; font-weight: bold; border-radius: 8px; cursor: pointer;
+                           box-shadow: 0 2px 4px rgba(0,0,0,0.2); transition: background-color 0.2s;"
+                    onmouseover="this.style.backgroundColor='#1d4ed8'"
+                    onmouseout="this.style.backgroundColor='#2563eb'"
+                    onclick="pycmd('anki_day_review_launch');">
+                🔄 Repasar tarjetas de hoy (Anki Day Review)
+            </button>
+        </div>
+        """
+
+        # Hook primario oficial de Anki para la pantalla de entrada del mazo (Overview)
+        if hasattr(gui_hooks, "overview_will_render_content"):
+            def on_overview_will_render_content(overview, content):
+                if hasattr(content, "body") and "anki_day_review_launch" not in content.body:
+                    content.body += button_html
+            gui_hooks.overview_will_render_content.append(on_overview_will_render_content)
+
+        # Hook secundario para compatibilidad de webview
+        if hasattr(gui_hooks, "webview_will_set_content"):
+            def on_webview_will_set_content(web_content, context):
+                ctx_name = getattr(context, "__class__", None).__name__ if context else ""
+                if (ctx_name == "Overview" or "Overview" in str(context)) and "anki_day_review_launch" not in web_content.body:
+                    web_content.body += button_html
+            gui_hooks.webview_will_set_content.append(on_webview_will_set_content)
+
+        def on_js_message(handled, message, context):
+            if message == "anki_day_review_launch":
+                selected_did = getattr(mw.col.decks, "selected", lambda: None)() if mw.col else None
+                launch_day_review(deck_id=selected_did)
+                return (True, None)
+            return handled
+
+        gui_hooks.webview_did_receive_js_message.append(on_js_message)
+    except Exception:
+        pass
 
 
 # Inicializar el complemento al cargar
 if ANKI_ENVIRONMENT:
     init_addon()
+

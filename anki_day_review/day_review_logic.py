@@ -52,46 +52,58 @@ def calculate_day_cutoff(now_ts: float, rollover_hour: int = 4) -> int:
         return int(cutoff_today)
 
 
-def get_studied_cards_today(db_cursor, start_day_ts_seconds: int, order: str = "chronological") -> List[int]:
+def get_studied_cards_today(
+    db_cursor,
+    start_day_ts_seconds: int,
+    order: str = "chronological",
+    deck_ids: Optional[List[int]] = None
+) -> List[int]:
     """
     Recupera los identificadores únicos (cid) de las tarjetas estudiadas
-    desde el inicio del día de estudio actual.
+    desde el inicio del día de estudio actual, opcionalmente filtradas por mazo.
     
     REGLA DE SEGURIDAD:
     - Esta consulta es 100% de SOLO LECTURA ('SELECT').
-    - revlog.id almacena la marca de tiempo en milisegundos (epoch ms) en que se respondió.
-    - Se utiliza DISTINCT para garantizar que cada tarjeta aparezca una sola vez,
-      incluso si tuvo múltiples repasos durante el día (por ejemplo, en pasos de aprendizaje).
-    - Incluye todo tipo de revisión: nuevas (type 0), aprendizaje (type 1), repaso (type 2),
-      reaprendizaje/lapse (type 3), tanto respuestas correctas como falladas.
-    
-    Parámetros:
-        db_cursor: Cursor de base de datos SQLite de Anki (solo lectura).
-        start_day_ts_seconds: Inicio del día de estudio en segundos Unix.
-        order: Orden de presentación ("chronological", "reverse", "random").
-    
-    Retorna:
-        Lista de IDs de tarjetas (enteros) únicos.
+    - Si se especifica deck_ids, filtra las tarjetas pertenecientes a esos mazos.
+    - Se utiliza DISTINCT para garantizar que cada tarjeta aparezca una sola vez.
     """
     start_day_ms = int(start_day_ts_seconds * 1000)
     
-    # Consulta optimizada y parametrizada
-    query = """
-        SELECT DISTINCT cid
-        FROM revlog
-        WHERE id >= ?
-        ORDER BY id ASC
-    """
-    db_cursor.execute(query, (start_day_ms,))
-    rows = db_cursor.fetchall()
+    if deck_ids:
+        # Filtrado por mazo y submazos seleccionados
+        placeholders = ",".join("?" for _ in deck_ids)
+        query = f"""
+            SELECT DISTINCT r.cid
+            FROM revlog r
+            JOIN cards c ON r.cid = c.id
+            WHERE r.id >= ? AND c.did IN ({placeholders})
+            ORDER BY r.id ASC
+        """
+        params = [start_day_ms] + [int(did) for did in deck_ids]
+    else:
+        # Todas las tarjetas estudiadas hoy en toda la colección
+        query = """
+            SELECT DISTINCT cid
+            FROM revlog
+            WHERE id >= ?
+            ORDER BY id ASC
+        """
+        params = [start_day_ms]
     
-    card_ids = [row[0] for row in rows]
+    # En Anki (Rust backend DBProxy), col.db tiene el método .list(sql, *args)
+    # que desempaqueta argumentos escalares. Para sqlite3 estándar de pruebas usamos execute(sql, tuple(params))
+    if hasattr(db_cursor, "list"):
+        card_ids = list(db_cursor.list(query, *params))
+    elif hasattr(db_cursor, "execute"):
+        db_cursor.execute(query, tuple(params))
+        card_ids = [row[0] for row in db_cursor.fetchall()]
+    else:
+        card_ids = []
     
     if order == "reverse":
         card_ids.reverse()
     elif order == "random":
         import random
-        # Generamos una copia barajada sin alterar estado
         card_ids = list(card_ids)
         random.shuffle(card_ids)
         
@@ -191,15 +203,25 @@ def compute_collection_checksum(db_cursor) -> Dict[str, Any]:
     Cualquier inserción en revlog o alteración de cards cambiará el hash.
     """
     # 1. Total y hash de revlog
-    db_cursor.execute("SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type FROM revlog ORDER BY id ASC")
-    revlog_rows = db_cursor.fetchall()
+    revlog_sql = "SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type FROM revlog ORDER BY id ASC"
+    if hasattr(db_cursor, "all"):
+        revlog_rows = db_cursor.all(revlog_sql)
+    else:
+        db_cursor.execute(revlog_sql)
+        revlog_rows = db_cursor.fetchall()
+        
     revlog_hasher = hashlib.sha256()
     for row in revlog_rows:
         revlog_hasher.update(str(row).encode('utf-8'))
     
     # 2. Total y hash de cards (campos de programación)
-    db_cursor.execute("SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left FROM cards ORDER BY id ASC")
-    cards_rows = db_cursor.fetchall()
+    cards_sql = "SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left FROM cards ORDER BY id ASC"
+    if hasattr(db_cursor, "all"):
+        cards_rows = db_cursor.all(cards_sql)
+    else:
+        db_cursor.execute(cards_sql)
+        cards_rows = db_cursor.fetchall()
+        
     cards_hasher = hashlib.sha256()
     for row in cards_rows:
         cards_hasher.update(str(row).encode('utf-8'))

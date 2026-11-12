@@ -5,7 +5,9 @@ import {
   getStudiedCardsToday,
   renderClozeText,
   computeIntegrityDigest,
-  getSampleDeck
+  getSampleDeck,
+  parseAnkiTsvRecords,
+  importLightweightDeck
 } from './dayReviewEngine';
 
 test('calculateDayCutoffMs computes correct day boundary with 4am rollover', () => {
@@ -75,3 +77,29 @@ test('computeIntegrityDigest remains strictly identical during additional review
   assert.equal(preDigest.cardsCount, postDigest.cardsCount);
   assert.equal(preDigest.schedulingChecksum, postDigest.schedulingChecksum);
 });
+
+test('importLightweightDeck does not split cards on semicolons inside HTML entities or styles', () => {
+  const rawExport = [
+    '#separator:tab',
+    '#html:true',
+    '#tags column:3',
+    '<div style="color:#ff0000; font-size:16px;">Palabra con &nbsp; espacio</div>\t<span style="font-weight:bold;">Definición; con punto y coma</span>\t/pron/\tejemplo',
+    'Segunda palabra\tSegunda definición\t/seg/\t'
+  ].join('\n');
+
+  const cards = importLightweightDeck(rawExport, 'Mazo de Prueba');
+  assert.equal(cards.length, 2, 'Debe haber exactamente 2 tarjetas sin fragmentación en punto y coma');
+  assert.equal(cards[0].front, '<div style="color:#ff0000; font-size:16px;">Palabra con &nbsp; espacio</div>');
+  assert.equal(cards[0].back, '<span style="font-weight:bold;">Definición; con punto y coma</span>');
+});
+
+test('parseAnkiTsvRecords correctly parses multiline quoted fields with embedded newlines', () => {
+  const text = '"Campo 1 con\nsalto de línea"\t"Campo 2 con\nsegundo salto"\nTarjeta2\tRespuesta2';
+  const records = parseAnkiTsvRecords(text);
+  assert.equal(records.length, 2);
+  assert.equal(records[0][0], 'Campo 1 con\nsalto de línea');
+  assert.equal(records[0][1], 'Campo 2 con\nsegundo salto');
+  assert.equal(records[1][0], 'Tarjeta2');
+  assert.equal(records[1][1], 'Respuesta2');
+});
+
