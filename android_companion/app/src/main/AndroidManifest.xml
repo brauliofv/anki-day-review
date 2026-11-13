@@ -1,13 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Permiso de almacenamiento para Android 10 y anteriores (en Android 11+ se utiliza SAF en modo solo lectura) -->
+    <!-- Permiso oficial para consultar AnkiDroid vía ContentProvider (nuestra app solo ejecuta consultas de lectura) -->
+    <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
+
+    <!-- Permiso de almacenamiento para Android 10 y anteriores (en Android 11+ se utiliza SAF para respaldos manuales) -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
-    <!-- Declaración de visibilidad de servicio TTS para Android 11+ -->
+    <!-- Visibilidad de paquetes en Android 11+ para detectar AnkiDroid y servicio TTS -->
     <queries>
+        <package android:name="com.ichi2.anki" />
+        <package android:name="com.ichi2.anki.A" />
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>

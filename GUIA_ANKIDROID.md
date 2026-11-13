@@ -82,8 +82,12 @@ adb install android_companion/app/build/outputs/apk/debug/app-debug.apk
 
 ## 4. Cómo Usar tu Colección de AnkiDroid
 
-1. En **AnkiDroid**, pulsa el menú lateral → **Crear copia de seguridad** (genera un archivo `.colpkg`) o exporta/copia `collection.anki2`.
-2. Abre **Anki Day Review** en tu Android y pulsa **«Cargar collection.anki2 / .colpkg»**.
-3. Selecciona el archivo: la app lo copia a una caché privada en modo `SQLiteDatabase.OPEN_READONLY` (0 escrituras posibles).
-4. Opcionalmente filtra por mazo o elige el orden y pulsa **«Repasar tarjetas de hoy»**.
+### Modo Automático (Recomendado, 1 toque)
+1. Abre **Anki Day Review**: la app detecta automáticamente si **AnkiDroid** está instalado en tu teléfono.
+2. La primera vez pulsa **«Conectar con AnkiDroid (Dar permiso)»** y acepta el permiso en el cuadro de Android (asegúrate de tener activo **AnkiDroid → Ajustes → Avanzado → Habilitar API de AnkiDroid**).
+3. La app consulta en **solo lectura** las tarjetas estudiadas hoy (`rated:1`), sin exportar archivos ni modificar la programación FSRS/SM-2.
+
+### Modo Alternativo (Archivo `.colpkg` / `collection.anki2`)
+* Por restricciones de *Scoped Storage* en Android 11+, otras apps no pueden leer directamente archivos de audio/imagen dentro de la carpeta privada `collection.media` de AnkiDroid.
+* Si deseas repasar tarjetas incluyendo imágenes y audios `.mp3` locales, exporta un respaldo `.colpkg` (con compatibilidad heredada) en AnkiDroid y cárgalo desde el botón inferior **«Cargar collection.anki2 / .colpkg»**.
 

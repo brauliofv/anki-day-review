@@ -40,10 +40,10 @@ Toda sesión de repaso adicional es **100% de solo lectura**:
 - **Inspector de Diagnóstico en vivo**: Botón **«🔍 Diagnóstico»** para inspeccionar ID de tarjeta, HTML crudo, longitud y estado de audios.
 
 ### Aplicación Android Companion (`android_companion/`)
-- **Lectura directa por SAF**: Abre copias de seguridad **`.colpkg` / `.apkg`** o archivos **`collection.anki2` / `collection.anki21`** en modo `SQLiteDatabase.OPEN_READONLY`.
-- **Extracción de medios**: Descomprime imágenes de `.colpkg` en caché temporal de solo lectura para mostrarlas dentro de las tarjetas.
+- **Detección y conexión automática con AnkiDroid (1 toque)**: Detecta si **AnkiDroid** está instalado, solicita permiso en Android y consulta automáticamente las tarjetas estudiadas hoy (`rated:1`) vía `ContentResolver.query` (solo lectura, sin exportar archivos).
+- **Modo alternativo con archivo (`.colpkg` / `collection.anki2`)**: Apertura mediante SAF en `SQLiteDatabase.OPEN_READONLY` con extracción de imágenes y audios `.mp3` en caché privada.
 - **Filtros y orden**: Permite filtrar por mazo específico o todos los mazos, y elegir orden **Cronológico**, **Inverso** o **Aleatorio**.
-- **Renderizado WebView + TTS**: Muestra HTML, CSS del modelo, Cloze `{{c1::...}}`, Modo Oscuro/Claro y lectura en voz alta mediante `TextToSpeech` (**🔊 Audio**).
+- **Renderizado WebView + Audio/TTS**: Muestra HTML, CSS del modelo, Cloze `{{c1::...}}`, Modo Oscuro/Claro y reproducción de audio o lectura en voz alta mediante `TextToSpeech` (**🔊 Audio**).
 
 ---
 
@@ -67,9 +67,10 @@ El flujo **`.github/workflows/ci.yml`** está dedicado exclusivamente a compilar
 ## 5. Cómo usar en Android (AnkiDroid)
 
 1. Abre **AnkiDroid** y realiza tu sesión oficial del día.
-2. Exporta una copia de respaldo desde AnkiDroid: menú lateral → **Crear copia de seguridad** (`.colpkg`) o copia `collection.anki2`.
-3. Abre **Anki Day Review** en tu teléfono y pulsa **«Cargar collection.anki2 / .colpkg»**.
+2. Abre **Anki Day Review**: detectará AnkiDroid automáticamente en tu teléfono.
+3. La primera vez pulsa **«Conectar con AnkiDroid (Dar permiso)»** y acepta el permiso en Android; en adelante se conectará solo al abrir la app.
 4. Elige el mazo y el orden, y pulsa **«Repasar tarjetas de hoy»**.
+   *(Opcional: si quieres ver imágenes/audios locales de un respaldo, también puedes usar el botón inferior **«Cargar collection.anki2 / .colpkg»**).*
 
 ---
 

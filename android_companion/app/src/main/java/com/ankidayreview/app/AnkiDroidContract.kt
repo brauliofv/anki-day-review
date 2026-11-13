@@ -1,6 +1,7 @@
 package com.ankidayreview.app
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
@@ -13,14 +14,21 @@ import java.util.zip.ZipInputStream
 
 /**
  * Contrato de datos y lógica de consulta de solo lectura para Android.
- * Replica fielmente las reglas de Anki:
- * - Rollover hour (por defecto 04:00 AM)
- * - revlog.id >= inicio_del_dia_ms
- * - Deduplicación estricta por cid
- * - Soporte de archivos collection.anki2, collection.anki21 y paquetes .colpkg
- * - Cero escrituras en la base de datos
+ * Soporta dos vías 100% de solo lectura:
+ * 1. Conexión directa automática con AnkiDroid vía FlashCardsContract (solo query, 0 escrituras).
+ * 2. Apertura de archivos collection.anki2, collection.anki21 y paquetes .colpkg vía SAF (OPEN_READONLY).
  */
 object AnkiDroidContract {
+
+    const val ANKIDROID_PERMISSION = "com.ichi2.anki.permission.READ_WRITE_DATABASE"
+    const val ANKIDROID_AUTHORITY = "com.ichi2.anki.flashcards"
+    const val ANKIDROID_PACKAGE = "com.ichi2.anki"
+
+    data class AnkiDroidStatus(
+        val isInstalled: Boolean,
+        val hasProvider: Boolean,
+        val hasPermission: Boolean
+    )
 
     data class DeckInfo(
         val id: Long,
@@ -41,11 +49,153 @@ object AnkiDroidContract {
         val clozeOrdinal: Int = 1
     )
 
+    data class ApiCollectionResult(
+        val decks: List<DeckInfo>,
+        val cards: List<CardContent>
+    )
+
     data class ExtractedCollection(
         val dbFile: File,
         val mediaDir: File,
         val sourceType: String
     )
+
+    /**
+     * Detecta si AnkiDroid está instalado, si su ContentProvider está visible y si el usuario concedió permiso.
+     */
+    fun detectAnkiDroid(context: Context): AnkiDroidStatus {
+        val pm = context.packageManager
+        val isInstalled = listOf(ANKIDROID_PACKAGE, "com.ichi2.anki.A").any { pkg ->
+            try {
+                pm.getPackageInfo(pkg, 0)
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        val hasProvider = try {
+            pm.resolveContentProvider(ANKIDROID_AUTHORITY, 0) != null
+        } catch (_: Exception) {
+            false
+        }
+
+        val hasPermission = context.checkSelfPermission(ANKIDROID_PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+        return AnkiDroidStatus(
+            isInstalled = isInstalled || hasProvider,
+            hasProvider = hasProvider,
+            hasPermission = hasPermission
+        )
+    }
+
+    /**
+     * Consulta los mazos y tarjetas estudiadas hoy (rated:1) directamente desde el ContentProvider oficial
+     * de AnkiDroid usando únicamente operaciones de lectura (ContentResolver.query).
+     */
+    fun queryTodayCardsFromAnkiDroidApi(
+        context: Context,
+        order: String = "chronological",
+        deckId: Long? = null
+    ): ApiCollectionResult {
+        val resolver = context.contentResolver
+        val decks = mutableListOf<DeckInfo>()
+        val deckNameMap = mutableMapOf<Long, String>()
+
+        try {
+            val decksUri = Uri.parse("content://$ANKIDROID_AUTHORITY/decks")
+            resolver.query(decksUri, null, null, null, null)?.use { c ->
+                val idIdx = c.getColumnIndex("deck_id")
+                val nameIdx = c.getColumnIndex("deck_name")
+                while (c.moveToNext()) {
+                    if (idIdx >= 0 && nameIdx >= 0) {
+                        val did = c.getLong(idIdx)
+                        val name = c.getString(nameIdx)?.replace("\u001F", "::").orEmpty()
+                        if (name.isNotEmpty()) {
+                            decks.add(DeckInfo(did, name))
+                            deckNameMap[did] = name
+                        }
+                    }
+                }
+            }
+
+            val noteIds = mutableListOf<Long>()
+            val notesUri = Uri.parse("content://$ANKIDROID_AUTHORITY/notes")
+            resolver.query(notesUri, null, "rated:1", null, null)?.use { c ->
+                val idIdx = c.getColumnIndex("_id")
+                while (c.moveToNext()) {
+                    if (idIdx >= 0) {
+                        noteIds.add(c.getLong(idIdx))
+                    }
+                }
+            }
+
+            val loadedCards = mutableListOf<CardContent>()
+            for (noteId in noteIds) {
+                val cardsUri = Uri.parse("content://$ANKIDROID_AUTHORITY/notes/$noteId/cards")
+                resolver.query(cardsUri, null, null, null, null)?.use { c ->
+                    val ordIdx = c.getColumnIndex("card_ord")
+                    val deckIdx = c.getColumnIndex("deck_id")
+                    val qIdx = c.getColumnIndex("question")
+                    val aIdx = c.getColumnIndex("answer")
+                    val qSimpleIdx = c.getColumnIndex("question_simple")
+                    val aSimpleIdx = c.getColumnIndex("answer_simple")
+                    val aPureIdx = c.getColumnIndex("answer_pure")
+
+                    while (c.moveToNext()) {
+                        val cardDeckId = if (deckIdx >= 0) c.getLong(deckIdx) else -1L
+                        if (deckId != null && cardDeckId != deckId) {
+                            continue
+                        }
+                        val cardOrd = if (ordIdx >= 0) c.getInt(ordIdx) else 0
+                        val rawQuestion = if (qIdx >= 0) c.getString(qIdx).orEmpty() else ""
+                        val rawAnswer = if (aIdx >= 0) c.getString(aIdx).orEmpty() else ""
+                        val qSimple = if (qSimpleIdx >= 0) c.getString(qSimpleIdx).orEmpty() else ""
+                        val aSimple = if (aSimpleIdx >= 0) c.getString(aSimpleIdx).orEmpty() else ""
+                        val aPure = if (aPureIdx >= 0) c.getString(aPureIdx).orEmpty() else ""
+
+                        val cleanQ = rawQuestion.ifBlank { qSimple.ifBlank { "Pregunta" } }
+                            .replace(Regex("""\[sound:.*?]"""), "")
+                        val cleanA = rawAnswer.ifBlank { aPure.ifBlank { aSimple.ifBlank { cleanQ } } }
+                            .replace(Regex("""\[sound:.*?]"""), "")
+
+                        val syntheticId = noteId * 1000L + cardOrd
+                        loadedCards.add(
+                            CardContent(
+                                id = syntheticId,
+                                questionHtml = cleanQ,
+                                answerHtml = cleanA,
+                                css = "",
+                                plainQuestionText = qSimple.ifBlank { toPlainSpeechText(rawQuestion) },
+                                plainAnswerText = aPure.ifBlank { aSimple }.ifBlank { toPlainSpeechText(rawAnswer) },
+                                questionAudioFiles = extractSoundFiles(rawQuestion),
+                                answerAudioFiles = extractSoundFiles(rawAnswer),
+                                deckName = deckNameMap[cardDeckId] ?: "AnkiDroid"
+                            )
+                        )
+                    }
+                }
+            }
+
+            val orderedCards = when (order) {
+                "reverse" -> loadedCards.reversed()
+                "random" -> loadedCards.shuffled()
+                else -> loadedCards
+            }
+
+            return ApiCollectionResult(
+                decks = decks.sortedBy { it.name.lowercase() },
+                cards = orderedCards
+            )
+        } catch (se: SecurityException) {
+            throw IllegalStateException(
+                "AnkiDroid rechazó el acceso. Verifica que diste permiso y que 'Habilitar API de AnkiDroid' esté activo en AnkiDroid → Ajustes → Avanzado.",
+                se
+            )
+        }
+    }
 
     /**
      * Calcula la marca de tiempo de inicio del día de estudio en milisegundos.

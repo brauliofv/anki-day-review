@@ -14,7 +14,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -140,6 +142,10 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
     val systemDark = isSystemInDarkTheme()
     val scope = rememberCoroutineScope()
 
+    var ankiStatus by remember { mutableStateOf(AnkiDroidContract.detectAnkiDroid(context)) }
+    var connectionMode by remember { mutableStateOf<String?>(null) } // "api" | "file"
+    var apiCardsById by remember { mutableStateOf<Map<Long, AnkiDroidContract.CardContent>>(emptyMap()) }
+
     var sessionManager by remember { mutableStateOf<ReviewSessionManager?>(null) }
     var sessionRevision by remember { mutableIntStateOf(0) }
     var currentCardContent by remember { mutableStateOf<AnkiDroidContract.CardContent?>(null) }
@@ -153,13 +159,21 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
     var selectedOrder by remember { mutableStateOf("chronological") }
     var availableCount by remember { mutableStateOf<Int?>(null) }
     var sourceSummary by remember { mutableStateOf<String?>(null) }
+    var apiErrorMsg by remember { mutableStateOf<String?>(null) }
     var isDarkCardMode by remember { mutableStateOf(systemDark) }
     var deckMenuExpanded by remember { mutableStateOf(false) }
 
-    fun reloadStudiedCards(db: SQLiteDatabase, deckId: Long?, order: String, names: Map<Long, String> = deckNameMap) {
+    fun getCardById(cardId: Long): AnkiDroidContract.CardContent? {
+        return apiCardsById[cardId] ?: activeDb?.let {
+            AnkiDroidContract.getCardContent(it, cardId, deckNameMap)
+        }
+    }
+
+    fun reloadStudiedCardsFromDb(db: SQLiteDatabase, deckId: Long?, order: String, names: Map<Long, String> = deckNameMap) {
         val cutoffMs = AnkiDroidContract.calculateDayCutoffMs()
         val cardIds = AnkiDroidContract.getStudiedCardsToday(db, cutoffMs, order = order, deckId = deckId)
         availableCount = cardIds.size
+        apiCardsById = emptyMap()
         if (cardIds.isNotEmpty()) {
             val mgr = ReviewSessionManager(cardIds)
             sessionManager = mgr
@@ -175,12 +189,89 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
         }
     }
 
+    fun loadFromAnkiDroidApi(deckId: Long?, order: String, quietIfEmpty: Boolean = false) {
+        scope.launch {
+            isLoading = true
+            apiErrorMsg = null
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    AnkiDroidContract.queryTodayCardsFromAnkiDroidApi(
+                        context = context,
+                        order = order,
+                        deckId = deckId
+                    )
+                }
+                activeDb?.close()
+                activeDb = null
+                mediaDir = null
+                connectionMode = "api"
+                sourceSummary = "Conexión directa con AnkiDroid (Solo Lectura)"
+                decks = result.decks
+                deckNameMap = result.decks.associate { it.id to it.name }
+                apiCardsById = result.cards.associateBy { it.id }
+
+                val cardIds = result.cards.map { it.id }
+                availableCount = cardIds.size
+                if (cardIds.isNotEmpty()) {
+                    val mgr = ReviewSessionManager(cardIds)
+                    sessionManager = mgr
+                    sessionRevision++
+                    currentCardContent = result.cards.first()
+                } else {
+                    sessionManager = null
+                    currentCardContent = null
+                    sessionRevision++
+                    if (!quietIfEmpty) {
+                        Toast.makeText(
+                            context,
+                            "Aún no hay tarjetas estudiadas hoy en AnkiDroid.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } catch (e: Exception) {
+                apiErrorMsg = e.message
+                if (!quietIfEmpty) {
+                    Toast.makeText(
+                        context,
+                        e.message ?: "No se pudo consultar AnkiDroid.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    val ankiPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        ankiStatus = AnkiDroidContract.detectAnkiDroid(context)
+        if (granted) {
+            selectedDeckId = null
+            loadFromAnkiDroidApi(null, selectedOrder)
+        } else {
+            apiErrorMsg = "Permiso no concedido. Puedes concederlo o cargar un respaldo .colpkg abajo."
+        }
+    }
+
+    // Detección automática al abrir la app
+    LaunchedEffect(Unit) {
+        val status = AnkiDroidContract.detectAnkiDroid(context)
+        ankiStatus = status
+        if (status.hasProvider && status.hasPermission) {
+            loadFromAnkiDroidApi(null, selectedOrder, quietIfEmpty = true)
+        }
+    }
+
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
                 isLoading = true
+                apiErrorMsg = null
                 try {
                     val result = withContext(Dispatchers.IO) {
                         activeDb?.close()
@@ -197,13 +288,14 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
                     val (extracted, db, loadedDecks) = result
                     mediaDir = extracted.mediaDir
                     sourceSummary = extracted.sourceType
+                    connectionMode = "file"
                     activeDb = db
                     decks = loadedDecks
                     val names = loadedDecks.associate { it.id to it.name }
                     deckNameMap = names
                     selectedDeckId = null
 
-                    reloadStudiedCards(db, null, selectedOrder, names)
+                    reloadStudiedCardsFromDb(db, null, selectedOrder, names)
 
                     if ((availableCount ?: 0) == 0) {
                         Toast.makeText(
@@ -253,137 +345,254 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
         )
 
         if (!isReviewing) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                // Tarjeta 1: Conexión automática con AnkiDroid instalado
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    )
                 ) {
-                    Text(
-                        text = "1. Selecciona tu colección de AnkiDroid",
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Admite respaldos .colpkg / .apkg (exportados con compatibilidad heredada) o collection.anki2",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Button(
-                        onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                        enabled = !isLoading
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Cargando colección...")
+                        Text(
+                            text = if (ankiStatus.hasProvider) {
+                                "✅ AnkiDroid detectado en este teléfono"
+                            } else if (ankiStatus.isInstalled) {
+                                "⚠️ AnkiDroid instalado (API no visible)"
+                            } else {
+                                "ℹ️ AnkiDroid no detectado automáticamente"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        if (ankiStatus.hasProvider) {
+                            if (!ankiStatus.hasPermission) {
+                                Text(
+                                    text = "Concede el permiso de AnkiDroid en 1 toque para cargar automáticamente las tarjetas que estudiaste hoy (solo lectura).",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(
+                                    onClick = { ankiPermissionLauncher.launch(AnkiDroidContract.ANKIDROID_PERMISSION) },
+                                    enabled = !isLoading,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Conectar con AnkiDroid (Dar permiso)", fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                Text(
+                                    text = "Permiso concedido. Sincroniza tus tarjetas estudiadas hoy directamente desde AnkiDroid sin exportar archivos.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(
+                                    onClick = { loadFromAnkiDroidApi(selectedDeckId, selectedOrder) },
+                                    enabled = !isLoading,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (isLoading && connectionMode != "file") {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Sincronizando con AnkiDroid...")
+                                    } else {
+                                        Text("🔄 Actualizar tarjetas de hoy", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         } else {
-                            Text("Cargar collection.anki2 / .colpkg")
+                            Text(
+                                text = "Puedes cargar un respaldo .colpkg o collection.anki2 abajo, o verificar en AnkiDroid → Ajustes → Avanzado → Habilitar API de AnkiDroid.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            TextButton(onClick = {
+                                val updated = AnkiDroidContract.detectAnkiDroid(context)
+                                ankiStatus = updated
+                                if (updated.hasProvider && updated.hasPermission) {
+                                    loadFromAnkiDroidApi(selectedDeckId, selectedOrder)
+                                }
+                            }) {
+                                Text("🔄 Volver a detectar AnkiDroid", fontSize = 12.sp)
+                            }
+                        }
+
+                        if (apiErrorMsg != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = apiErrorMsg!!,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
+                }
 
-                    if (sourceSummary != null) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Origen: $sourceSummary",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    if (activeDb != null && decks.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        val currentDeckLabel = selectedDeckId?.let { deckNameMap[it] } ?: "Todos los mazos"
-                        ExposedDropdownMenuBox(
-                            expanded = deckMenuExpanded,
-                            onExpandedChange = { deckMenuExpanded = !deckMenuExpanded }
+                // Tarjeta de filtros, conteo e inicio de repaso (si hay conexión activa)
+                if (connectionMode != null) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            OutlinedTextField(
-                                value = currentDeckLabel,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Filtrar por mazo") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = deckMenuExpanded) },
-                                modifier = Modifier
-                                    .menuAnchor()
-                                    .fillMaxWidth()
-                            )
-                            ExposedDropdownMenu(
-                                expanded = deckMenuExpanded,
-                                onDismissRequest = { deckMenuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Todos los mazos") },
-                                    onClick = {
-                                        selectedDeckId = null
-                                        deckMenuExpanded = false
-                                        activeDb?.let { reloadStudiedCards(it, null, selectedOrder) }
-                                    }
+                            if (sourceSummary != null) {
+                                Text(
+                                    text = "Origen: $sourceSummary",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                decks.forEach { deck ->
-                                    DropdownMenuItem(
-                                        text = { Text(deck.name) },
-                                        onClick = {
-                                            selectedDeckId = deck.id
-                                            deckMenuExpanded = false
-                                            activeDb?.let { reloadStudiedCards(it, deck.id, selectedOrder) }
-                                        }
+                            }
+
+                            if (decks.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                val currentDeckLabel = selectedDeckId?.let { deckNameMap[it] } ?: "Todos los mazos"
+                                ExposedDropdownMenuBox(
+                                    expanded = deckMenuExpanded,
+                                    onExpandedChange = { deckMenuExpanded = !deckMenuExpanded }
+                                ) {
+                                    OutlinedTextField(
+                                        value = currentDeckLabel,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Filtrar por mazo") },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = deckMenuExpanded) },
+                                        modifier = Modifier
+                                            .menuAnchor()
+                                            .fillMaxWidth()
                                     )
+                                    ExposedDropdownMenu(
+                                        expanded = deckMenuExpanded,
+                                        onDismissRequest = { deckMenuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Todos los mazos") },
+                                            onClick = {
+                                                selectedDeckId = null
+                                                deckMenuExpanded = false
+                                                if (connectionMode == "api") {
+                                                    loadFromAnkiDroidApi(null, selectedOrder, quietIfEmpty = true)
+                                                } else {
+                                                    activeDb?.let { reloadStudiedCardsFromDb(it, null, selectedOrder) }
+                                                }
+                                            }
+                                        )
+                                        decks.forEach { deck ->
+                                            DropdownMenuItem(
+                                                text = { Text(deck.name) },
+                                                onClick = {
+                                                    selectedDeckId = deck.id
+                                                    deckMenuExpanded = false
+                                                    if (connectionMode == "api") {
+                                                        loadFromAnkiDroidApi(deck.id, selectedOrder, quietIfEmpty = true)
+                                                    } else {
+                                                        activeDb?.let { reloadStudiedCardsFromDb(it, deck.id, selectedOrder) }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "chronological" to "Orden",
+                                    "reverse" to "Inverso",
+                                    "random" to "Aleatorio"
+                                ).forEach { (key, label) ->
+                                    FilterChip(
+                                        selected = selectedOrder == key,
+                                        onClick = {
+                                            selectedOrder = key
+                                            if (connectionMode == "api") {
+                                                loadFromAnkiDroidApi(selectedDeckId, key, quietIfEmpty = true)
+                                            } else {
+                                                activeDb?.let { reloadStudiedCardsFromDb(it, selectedDeckId, key) }
+                                            }
+                                        },
+                                        label = { Text(label, fontSize = 12.sp) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+
+                            if (availableCount != null) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = "Tarjetas estudiadas hoy: $availableCount",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if ((availableCount ?: 0) > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                                )
+
+                                if ((availableCount ?: 0) > 0) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Button(
+                                        onClick = { isReviewing = true },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Repasar tarjetas de hoy", fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
                                 }
                             }
                         }
                     }
+                }
 
-                    if (activeDb != null) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                "chronological" to "Orden",
-                                "reverse" to "Inverso",
-                                "random" to "Aleatorio"
-                            ).forEach { (key, label) ->
-                                FilterChip(
-                                    selected = selectedOrder == key,
-                                    onClick = {
-                                        selectedOrder = key
-                                        activeDb?.let { reloadStudiedCards(it, selectedDeckId, key) }
-                                    },
-                                    label = { Text(label, fontSize = 12.sp) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-
-                    if (availableCount != null) {
-                        Spacer(modifier = Modifier.height(16.dp))
+                // Tarjeta 2 (opcional): Respaldo manual para imágenes y audio .mp3 locales
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Text(
-                            text = "Tarjetas estudiadas hoy: $availableCount",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if ((availableCount ?: 0) > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                            text = "Modo alternativo: Archivo manual (.colpkg / collection.anki2)",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Útil si quieres cargar imágenes o audios .mp3 desde un respaldo exportado, o si AnkiDroid tiene su API desactivada.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                        if ((availableCount ?: 0) > 0) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Button(
-                                onClick = { isReviewing = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Repasar tarjetas de hoy", fontWeight = FontWeight.Bold, color = Color.White)
-                            }
+                        OutlinedButton(
+                            onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Cargar collection.anki2 / .colpkg")
                         }
                     }
                 }
@@ -455,8 +664,8 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
                         onClick = {
                             if (manager.previousCard()) {
                                 val cid = manager.getCurrentCardId()
-                                if (cid != null && activeDb != null) {
-                                    currentCardContent = AnkiDroidContract.getCardContent(activeDb!!, cid, deckNameMap)
+                                if (cid != null) {
+                                    currentCardContent = getCardById(cid)
                                 }
                                 sessionRevision++
                             }
@@ -482,8 +691,8 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
                             onClick = {
                                 if (manager.nextCard()) {
                                     val cid = manager.getCurrentCardId()
-                                    if (cid != null && activeDb != null) {
-                                        currentCardContent = AnkiDroidContract.getCardContent(activeDb!!, cid, deckNameMap)
+                                    if (cid != null) {
+                                        currentCardContent = getCardById(cid)
                                     }
                                     sessionRevision++
                                 } else {
@@ -544,6 +753,17 @@ fun buildCardHtmlDocument(
     val nightCls = if (darkMode) "nightMode" else ""
     val bg = if (darkMode) "#1F2937" else "#FFFFFF"
     val fg = if (darkMode) "#F3F4F6" else "#111827"
+
+    // Si el HTML viene completo desde AnkiDroid ContentProvider, extraer sus <style> y <body>
+    val styleRegex = Regex("""<style\b[^>]*>(.*?)</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    val embeddedStyles = styleRegex.findAll(bodyHtml).joinToString("\n") { it.groupValues[1] }
+    val bodyMatch = Regex("""<body\b[^>]*>(.*?)</body>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(bodyHtml)
+    val cleanedBody = (bodyMatch?.groupValues?.get(1) ?: bodyHtml)
+        .replace(styleRegex, "")
+        .replace(Regex("""</?(?:html|head)\b[^>]*>""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""<!DOCTYPE[^>]*>""", RegexOption.IGNORE_CASE), "")
+        .trim()
+
     return """
         <!DOCTYPE html>
         <html class="$nightCls">
@@ -581,12 +801,13 @@ fun buildCardHtmlDocument(
                     font-weight: bold;
                     text-decoration: underline;
                 }
+                $embeddedStyles
                 $customCss
             </style>
         </head>
         <body class="$nightCls">
             <div id="qa" class="card card1">
-                $bodyHtml
+                $cleanedBody
             </div>
         </body>
         </html>
