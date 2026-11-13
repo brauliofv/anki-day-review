@@ -5,10 +5,14 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.net.URLEncoder
+import java.util.ArrayDeque
 import java.util.Calendar
 import java.util.zip.ZipInputStream
 
@@ -55,6 +59,45 @@ object AnkiDroidContract {
         return File(context.filesDir, "anki_media_cache").apply {
             if (!exists()) mkdirs()
         }
+    }
+
+    data class MediaImportResult(
+        val importedCount: Int,
+        val totalCachedCount: Int,
+        val note: String? = null
+    )
+
+    private val SUPPORTED_MEDIA_EXTENSIONS = setOf(
+        "jpg", "jpeg", "png", "gif", "webp", "svg", "bmp",
+        "mp3", "ogg", "wav", "m4a", "aac", "flac", "opus"
+    )
+
+    /**
+     * Busca un archivo multimedia en la caché persistente y, como respaldo, en la ruta clásica de AnkiDroid si es legible.
+     */
+    fun resolveMediaFile(mediaDir: File, filename: String): File? {
+        val safeName = File(filename.trim().substringBefore("?")).name
+        if (safeName.isEmpty()) return null
+
+        val cached = File(mediaDir, safeName)
+        if (cached.exists() && cached.isFile && cached.length() > 0L) {
+            return cached
+        }
+
+        val legacyDirs = listOf(
+            File(Environment.getExternalStorageDirectory(), "AnkiDroid/collection.media"),
+            File("/storage/emulated/0/AnkiDroid/collection.media")
+        )
+        for (dir in legacyDirs) {
+            try {
+                val candidate = File(dir, safeName)
+                if (candidate.exists() && candidate.isFile && candidate.canRead()) {
+                    return candidate
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
     }
 
     data class ApiCollectionResult(
@@ -129,12 +172,33 @@ object AnkiDroidContract {
                 }
             }
 
+            val modelCssMap = mutableMapOf<Long, String>()
+            try {
+                val modelsUri = Uri.parse("content://$ANKIDROID_AUTHORITY/models")
+                resolver.query(modelsUri, null, null, null, null)?.use { c ->
+                    val idIdx = c.getColumnIndex("_id").let { if (it >= 0) it else c.getColumnIndex("id") }
+                    val cssIdx = c.getColumnIndex("css")
+                    while (c.moveToNext()) {
+                        if (idIdx >= 0 && cssIdx >= 0) {
+                            val mid = c.getLong(idIdx)
+                            val css = c.getString(cssIdx).orEmpty()
+                            if (css.isNotBlank()) {
+                                modelCssMap[mid] = css
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
             val noteIds = mutableListOf<Long>()
             val noteFieldsMap = mutableMapOf<Long, String>()
+            val noteModelMap = mutableMapOf<Long, Long>()
             val notesUri = Uri.parse("content://$ANKIDROID_AUTHORITY/notes")
             resolver.query(notesUri, null, "rated:1", null, null)?.use { c ->
                 val idIdx = c.getColumnIndex("_id")
                 val fldsIdx = c.getColumnIndex("flds")
+                val midIdx = c.getColumnIndex("mid")
                 while (c.moveToNext()) {
                     if (idIdx >= 0) {
                         val nid = c.getLong(idIdx)
@@ -142,6 +206,30 @@ object AnkiDroidContract {
                         if (fldsIdx >= 0) {
                             noteFieldsMap[nid] = c.getString(fldsIdx).orEmpty()
                         }
+                        if (midIdx >= 0) {
+                            noteModelMap[nid] = c.getLong(midIdx)
+                        }
+                    }
+                }
+            }
+
+            // Fallback: consultar modelos individuales si algún mid no vino en la consulta general
+            for (mid in noteModelMap.values.distinct()) {
+                if (mid > 0L && !modelCssMap.containsKey(mid)) {
+                    try {
+                        val modelUri = Uri.parse("content://$ANKIDROID_AUTHORITY/models/$mid")
+                        resolver.query(modelUri, null, null, null, null)?.use { c ->
+                            if (c.moveToFirst()) {
+                                val cssIdx = c.getColumnIndex("css")
+                                if (cssIdx >= 0) {
+                                    val css = c.getString(cssIdx).orEmpty()
+                                    if (css.isNotBlank()) {
+                                        modelCssMap[mid] = css
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
                     }
                 }
             }
@@ -149,6 +237,8 @@ object AnkiDroidContract {
             val loadedCards = mutableListOf<CardContent>()
             for (noteId in noteIds) {
                 val rawNoteFields = noteFieldsMap[noteId].orEmpty()
+                val noteMid = noteModelMap[noteId] ?: -1L
+                val noteCss = modelCssMap[noteMid].orEmpty()
                 val noteFieldParts = rawNoteFields.split("\u001F")
                 val noteFront = noteFieldParts.getOrNull(0).orEmpty()
                 val noteBack = noteFieldParts.drop(1).joinToString(" ")
@@ -175,10 +265,11 @@ object AnkiDroidContract {
                         val aSimple = if (aSimpleIdx >= 0) c.getString(aSimpleIdx).orEmpty() else ""
                         val aPure = if (aPureIdx >= 0) c.getString(aPureIdx).orEmpty() else ""
 
-                        val cleanQ = rawQuestion.ifBlank { qSimple.ifBlank { noteFront.ifBlank { "Pregunta" } } }
-                            .replace(Regex("""\[sound:.*?]"""), "")
-                        val cleanA = rawAnswer.ifBlank { aPure.ifBlank { aSimple.ifBlank { cleanQ } } }
-                            .replace(Regex("""\[sound:.*?]"""), "")
+                        val htmlQBase = rawQuestion.ifBlank { qSimple.ifBlank { noteFront.ifBlank { "Pregunta" } } }
+                        val htmlABase = rawAnswer.ifBlank { aPure.ifBlank { aSimple.ifBlank { htmlQBase } } }
+
+                        val renderedQ = replaceSoundTagsWithButtons(htmlQBase)
+                        val renderedA = replaceSoundTagsWithButtons(htmlABase)
 
                         val qAudio = extractSoundFiles(rawQuestion)
                             .ifEmpty { extractSoundFiles(noteFront) }
@@ -199,9 +290,9 @@ object AnkiDroidContract {
                         loadedCards.add(
                             CardContent(
                                 id = syntheticId,
-                                questionHtml = cleanQ,
-                                answerHtml = cleanA,
-                                css = "",
+                                questionHtml = renderedQ,
+                                answerHtml = renderedA,
+                                css = noteCss,
                                 plainQuestionText = plainQ,
                                 plainAnswerText = plainA,
                                 questionAudioFiles = qAudio,
@@ -364,6 +455,141 @@ object AnkiDroidContract {
     }
 
     /**
+     * Importa archivos de imagen/audio desde una carpeta seleccionada por el usuario (OpenDocumentTree)
+     * hacia la caché persistente sin abandonar el modo API de AnkiDroid.
+     */
+    fun importMediaFromFolderTree(context: Context, treeUri: Uri): MediaImportResult {
+        val resolver = context.contentResolver
+        val mediaDir = getPersistentMediaDir(context)
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val queue = ArrayDeque<Pair<String, Int>>()
+        val visited = mutableSetOf<String>()
+        queue.add(rootDocId to 0)
+        var imported = 0
+
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+
+        while (queue.isNotEmpty()) {
+            val (docId, depth) = queue.removeFirst()
+            if (!visited.add(docId) || depth > 4) continue
+
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            resolver.query(childrenUri, projection, null, null, null)?.use { c ->
+                val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+
+                while (c.moveToNext()) {
+                    val childId = if (idIdx >= 0) c.getString(idIdx).orEmpty() else ""
+                    val childName = if (nameIdx >= 0) c.getString(nameIdx).orEmpty() else ""
+                    val childMime = if (mimeIdx >= 0) c.getString(mimeIdx).orEmpty() else ""
+                    if (childId.isEmpty() || childName.isEmpty()) continue
+
+                    if (childMime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        queue.add(childId to (depth + 1))
+                    } else {
+                        val safeName = File(childName).name
+                        val ext = safeName.substringAfterLast('.', "").lowercase()
+                        if (ext in SUPPORTED_MEDIA_EXTENSIONS || childMime.startsWith("image/") || childMime.startsWith("audio/")) {
+                            try {
+                                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                                val target = File(mediaDir, safeName)
+                                resolver.openInputStream(docUri)?.use { input ->
+                                    FileOutputStream(target).use { output ->
+                                        input.copyTo(output)
+                                    }
+                                }
+                                if (target.exists() && target.length() > 0L) {
+                                    imported++
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val total = mediaDir.listFiles()?.size ?: 0
+        return MediaImportResult(importedCount = imported, totalCachedCount = total)
+    }
+
+    /**
+     * Extrae únicamente los archivos multimedia de un paquete .colpkg / .apkg hacia anki_media_cache
+     * manteniendo intacta la sesión automática vía API.
+     */
+    fun importMediaFromPackageUri(context: Context, uri: Uri): MediaImportResult {
+        val mediaDir = getPersistentMediaDir(context)
+        val tempDir = File(context.cacheDir, "anki_media_import_tmp")
+        if (tempDir.exists()) tempDir.deleteRecursively()
+        tempDir.mkdirs()
+
+        val rawZip = File(tempDir, "pkg.zip")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(rawZip).use { output ->
+                input.copyTo(output)
+            }
+        } ?: throw IllegalStateException("No se pudo abrir el archivo seleccionado.")
+
+        val mediaJsonFile = File(tempDir, "media_map.json")
+        val numberedDir = File(tempDir, "numbered")
+        numberedDir.mkdirs()
+        var hasV3Zstd = false
+
+        try {
+            ZipInputStream(FileInputStream(rawZip)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    val name = entry.name
+                    if (!entry.isDirectory) {
+                        when {
+                            name == "collection.anki21b" -> hasV3Zstd = true
+                            name == "media" -> FileOutputStream(mediaJsonFile).use { zis.copyTo(it) }
+                            name.isNotEmpty() && name.all { it.isDigit() } -> {
+                                FileOutputStream(File(numberedDir, name)).use { zis.copyTo(it) }
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+
+            var imported = 0
+            var note: String? = null
+            if (mediaJsonFile.exists()) {
+                val jsonText = mediaJsonFile.readText().trim()
+                if (jsonText.startsWith("{")) {
+                    val map = JSONObject(jsonText)
+                    val keys = map.keys()
+                    while (keys.hasNext()) {
+                        val idx = keys.next()
+                        val safeName = File(map.optString(idx, "")).name
+                        val src = File(numberedDir, idx)
+                        if (safeName.isNotEmpty() && src.exists()) {
+                            src.copyTo(File(mediaDir, safeName), overwrite = true)
+                            imported++
+                        }
+                    }
+                } else if (hasV3Zstd) {
+                    note = "El paquete usa compresión v3 (zstd). Exporta marcando 'Soporte para versiones anteriores de Anki' o importa la carpeta collection.media."
+                }
+            } else if (hasV3Zstd) {
+                note = "El paquete usa formato v3 sin mapa JSON legible. Exporta en modo compatible anterior o importa la carpeta de medios."
+            }
+
+            val total = mediaDir.listFiles()?.size ?: 0
+            return MediaImportResult(importedCount = imported, totalCachedCount = total, note = note)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    /**
      * Lista los mazos disponibles en la colección (compatible con esquema clásico y moderno).
      */
     fun getDecks(db: SQLiteDatabase): List<DeckInfo> {
@@ -473,6 +699,43 @@ object AnkiDroidContract {
     }
 
     /**
+     * Convierte etiquetas [sound:archivo.mp3] y [anki:play:q:0] en botones SVG clicables
+     * dentro del WebView (omitiendo pistas de silencio como _1sec.mp3).
+     */
+    fun replaceSoundTagsWithButtons(html: String): String {
+        val soundRegex = Regex("""\[sound:([^\]]+)]""")
+        val withSoundBtns = soundRegex.replace(html) { match ->
+            val rawTarget = match.groupValues[1].trim()
+            val safeName = File(rawTarget).name
+            if (safeName.isEmpty() ||
+                safeName.startsWith("_1sec", ignoreCase = true) ||
+                safeName.startsWith("_silent", ignoreCase = true)
+            ) {
+                ""
+            } else {
+                val encoded = try {
+                    URLEncoder.encode(safeName, "UTF-8")
+                } catch (_: Exception) {
+                    safeName
+                }
+                val title = safeName.replace("\"", "&quot;")
+                buildReplayButtonHtml(href = "ankiplayfile:$encoded", title = "Reproducir $title")
+            }
+        }
+
+        val ankiPlayRegex = Regex("""\[anki:play:([qa]):(\d+)]""", RegexOption.IGNORE_CASE)
+        return ankiPlayRegex.replace(withSoundBtns) { match ->
+            val side = match.groupValues[1].lowercase()
+            val idx = match.groupValues[2]
+            buildReplayButtonHtml(href = "ankiplayidx:$side:$idx", title = "Reproducir audio")
+        }
+    }
+
+    private fun buildReplayButtonHtml(href: String, title: String): String {
+        return """<a class="anki-day-replay-btn replay-button soundLink" href="$href" title="$title"><svg viewBox="0 0 64 64" width="38" height="38" aria-hidden="true"><circle cx="32" cy="32" r="29" fill="#374151" stroke="#60A5FA" stroke-width="3"/><polygon points="25,19 25,45 47,32" fill="#FFFFFF"/></svg></a>"""
+    }
+
+    /**
      * Procesa texto con sintaxis Cloze {{c1::oculto::pista}}.
      */
     fun renderClozeText(text: String, clozeOrdinal: Int = 1, reveal: Boolean = false): String {
@@ -556,8 +819,8 @@ object AnkiDroidContract {
                     if (rawRest.isNotBlank()) "$frontRendered<hr id='answer'>$rawRest" else frontRendered
                 }
 
-                val cleanFront = frontRendered.replace(Regex("""\[sound:.*?]"""), "")
-                val cleanBack = backRendered.replace(Regex("""\[sound:.*?]"""), "")
+                val cleanFront = replaceSoundTagsWithButtons(frontRendered)
+                val cleanBack = replaceSoundTagsWithButtons(backRendered)
                 val css = getModelCss(db, mid)
                 val deckName = deckNameMap[did] ?: "Colección Anki"
 

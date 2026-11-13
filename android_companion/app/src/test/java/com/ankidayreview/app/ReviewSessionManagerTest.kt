@@ -94,4 +94,19 @@ class ReviewSessionManagerTest {
         val speech = AnkiDroidContract.toPlainSpeechText(html)
         assertEquals("positive", speech)
     }
+
+    @Test
+    fun replaceSoundTagsWithButtonsGeneratesClickableLinksAndSkipsSilence() {
+        val html = """
+            <div>patient</div>
+            <hr>[sound:04_0073.mp3]<hr>
+            [sound:_1sec.mp3]
+            [anki:play:q:0]
+        """.trimIndent()
+        val rendered = AnkiDroidContract.replaceSoundTagsWithButtons(html)
+        assertTrue(rendered.contains("href=\"ankiplayfile:04_0073.mp3\""))
+        assertFalse(rendered.contains("_1sec.mp3"))
+        assertTrue(rendered.contains("href=\"ankiplayidx:q:0\""))
+        assertTrue(rendered.contains("<svg"))
+    }
 }

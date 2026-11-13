@@ -74,6 +74,9 @@ class MainActivity : ComponentActivity() {
                         onPlayAudio = { audioFiles, mediaDir, fallbackText ->
                             playCardAudio(audioFiles, mediaDir, fallbackText)
                         },
+                        onPlayInlineAudio = { url, audioFiles, mediaDir, fallbackText ->
+                            playInlineAudioUrl(url, audioFiles, mediaDir, fallbackText)
+                        },
                         getAudioDiagnostics = {
                             "TTS: $ttsStatusText | Último audio: $lastAudioLog"
                         }
@@ -86,7 +89,7 @@ class MainActivity : ComponentActivity() {
     private fun playCardAudio(audioFiles: List<String>, mediaDir: File?, fallbackText: String) {
         stopCurrentAudio()
         if (mediaDir != null && audioFiles.isNotEmpty()) {
-            val existingFiles = audioFiles.map { File(mediaDir, it) }.filter { it.exists() && it.isFile }
+            val existingFiles = audioFiles.mapNotNull { AnkiDroidContract.resolveMediaFile(mediaDir, it) }
             if (existingFiles.isNotEmpty()) {
                 lastAudioLog = "MediaPlayer archivo real: ${existingFiles.joinToString { it.name }}"
                 playSequentialFiles(existingFiles, 0)
@@ -94,6 +97,43 @@ class MainActivity : ComponentActivity() {
             } else {
                 lastAudioLog = "Archivo(s) no hallado(s) en caché (${audioFiles.joinToString()}); usando TTS"
             }
+        }
+        speakText(fallbackText)
+    }
+
+    private fun playInlineAudioUrl(url: String, audioFiles: List<String>, mediaDir: File, fallbackText: String) {
+        stopCurrentAudio()
+        val targetName: String? = when {
+            url.startsWith("ankiplayfile:", ignoreCase = true) -> {
+                val raw = url.substringAfter(":")
+                try {
+                    URLDecoder.decode(raw, "UTF-8")
+                } catch (_: Exception) {
+                    raw
+                }
+            }
+            url.startsWith("ankiplayidx:", ignoreCase = true) -> {
+                val idx = url.substringAfterLast(":").toIntOrNull() ?: 0
+                audioFiles.filterNot {
+                    it.startsWith("_1sec", ignoreCase = true) || it.startsWith("_silent", ignoreCase = true)
+                }.getOrNull(idx) ?: audioFiles.firstOrNull()
+            }
+            else -> audioFiles.firstOrNull()
+        }
+
+        if (!targetName.isNullOrBlank()) {
+            val resolved = AnkiDroidContract.resolveMediaFile(mediaDir, targetName)
+            if (resolved != null) {
+                lastAudioLog = "MediaPlayer inline: ${resolved.name}"
+                playSequentialFiles(listOf(resolved), 0)
+                return
+            }
+            lastAudioLog = "Audio inline '$targetName' no hallado en caché; usando TTS"
+            Toast.makeText(
+                this,
+                "Audio '$targetName' no está en caché. Impórtalo en Inicio → Medios.",
+                Toast.LENGTH_SHORT
+            ).show()
         }
         speakText(fallbackText)
     }
@@ -182,6 +222,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AnkiDayReviewApp(
     onPlayAudio: (List<String>, File?, String) -> Unit,
+    onPlayInlineAudio: (String, List<String>, File, String) -> Unit,
     getAudioDiagnostics: () -> String
 ) {
     val context = LocalContext.current
@@ -200,6 +241,7 @@ fun AnkiDayReviewApp(
     var showAuditDialog by remember { mutableStateOf(false) }
     var activeDb by remember { mutableStateOf<SQLiteDatabase?>(null) }
     var mediaDir by remember { mutableStateOf(AnkiDroidContract.getPersistentMediaDir(context)) }
+    var cachedMediaCount by remember { mutableIntStateOf(mediaDir.listFiles()?.size ?: 0) }
     var decks by remember { mutableStateOf<List<AnkiDroidContract.DeckInfo>>(emptyList()) }
     var deckNameMap by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
     var selectedDeckId by remember { mutableStateOf<Long?>(null) }
@@ -334,6 +376,7 @@ fun AnkiDayReviewApp(
                     }
                     val (extracted, db, loadedDecks) = result
                     mediaDir = extracted.mediaDir
+                    cachedMediaCount = mediaDir.listFiles()?.size ?: 0
                     sourceSummary = extracted.sourceType
                     connectionMode = "file"
                     activeDb = db
@@ -355,6 +398,61 @@ fun AnkiDayReviewApp(
                     Toast.makeText(
                         context,
                         "Error al abrir la colección: ${e.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } finally {
+                    isLoading = false
+                }
+            }
+        }
+    }
+
+    val mediaFolderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            scope.launch {
+                isLoading = true
+                try {
+                    val res = withContext(Dispatchers.IO) {
+                        AnkiDroidContract.importMediaFromFolderTree(context, treeUri)
+                    }
+                    cachedMediaCount = res.totalCachedCount
+                    Toast.makeText(
+                        context,
+                        "Se importaron ${res.importedCount} archivo(s). Total en caché: ${res.totalCachedCount}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        "No se pudo importar la carpeta: ${e.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } finally {
+                    isLoading = false
+                }
+            }
+        }
+    }
+
+    val mediaPackagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pkgUri: Uri? ->
+        if (pkgUri != null) {
+            scope.launch {
+                isLoading = true
+                try {
+                    val res = withContext(Dispatchers.IO) {
+                        AnkiDroidContract.importMediaFromPackageUri(context, pkgUri)
+                    }
+                    cachedMediaCount = res.totalCachedCount
+                    val msg = res.note ?: "Se importaron ${res.importedCount} medio(s). Caché total: ${res.totalCachedCount}"
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        "Error al extraer medios: ${e.message}",
                         Toast.LENGTH_LONG
                     ).show()
                 } finally {
@@ -612,7 +710,7 @@ fun AnkiDayReviewApp(
                     }
                 }
 
-                // Tarjeta 2 (opcional): Respaldo manual para imágenes y audio .mp3 locales
+                // Tarjeta 2: Caché local de imágenes y audios .mp3 + apertura manual opcional
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
@@ -622,27 +720,57 @@ fun AnkiDayReviewApp(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Modo alternativo: Archivo manual (.colpkg / collection.anki2)",
+                            text = "Imágenes y audios .mp3 locales",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Útil si quieres cargar imágenes o audios .mp3 desde un respaldo exportado, o si AnkiDroid tiene su API desactivada.",
+                            text = "Caché actual: $cachedMediaCount archivo(s). Por seguridad de Android, AnkiDroid no comparte imágenes ni MP3 por API; impórtalos una vez para verlos también en modo automático.",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(10.dp))
 
                         OutlinedButton(
+                            onClick = { mediaFolderPickerLauncher.launch(null) },
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("📁 Importar carpeta de medios (collection.media)")
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = { mediaPackagePickerLauncher.launch(arrayOf("*/*")) },
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("📦 Importar medios de .colpkg / .apkg (heredado)")
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        TextButton(
                             onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
                             enabled = !isLoading,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Cargar collection.anki2 / .colpkg")
+                            Text("Abrir colección manual (collection.anki2 / .colpkg)", fontSize = 12.sp)
                         }
                     }
                 }
+
+                // Pie de página con versión y fecha de compilación
+                Text(
+                    text = "Versión ${BuildConfig.VERSION_NAME} (comp. ${BuildConfig.VERSION_CODE}) • ${BuildConfig.BUILD_DATE}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(top = 4.dp, bottom = 8.dp)
+                )
             }
         } else {
             // Leer sessionRevision asegura recomposición inmediata tras cada transición del SessionManager
@@ -707,10 +835,10 @@ fun AnkiDayReviewApp(
                     AnkiCardWebView(
                         htmlContent = fullHtml,
                         mediaDir = mediaDir,
-                        onInlineSoundClick = {
+                        onInlineSoundClick = { url ->
                             val audioList = if (isRevealed) card.answerAudioFiles else card.questionAudioFiles
                             val txt = if (isRevealed) card.plainAnswerText else card.plainQuestionText
-                            onPlayAudio(audioList, mediaDir, txt)
+                            onPlayInlineAudio(url, audioList, mediaDir, txt)
                         },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -722,8 +850,8 @@ fun AnkiDayReviewApp(
                         "Ninguna detectada"
                     } else {
                         card.imageFiles.joinToString("\n") { name ->
-                            val ok = File(mediaDir, name).exists()
-                            "  • $name (${if (ok) "en caché" else "NO encontrada en caché"})"
+                            val ok = AnkiDroidContract.resolveMediaFile(mediaDir, name) != null
+                            "  • $name (${if (ok) "encontrada" else "NO encontrada en caché"})"
                         }
                     }
                     val allAudio = (card.questionAudioFiles + card.answerAudioFiles).distinct()
@@ -731,15 +859,17 @@ fun AnkiDayReviewApp(
                         "Ninguno [sound:...] detectado"
                     } else {
                         allAudio.joinToString("\n") { name ->
-                            val ok = File(mediaDir, name).exists()
-                            "  • $name (${if (ok) "en caché" else "NO encontrada en caché"})"
+                            val ok = AnkiDroidContract.resolveMediaFile(mediaDir, name) != null
+                            "  • $name (${if (ok) "encontrado" else "NO encontrado en caché"})"
                         }
                     }
 
                     val reportText = buildString {
                         appendLine("=== AUDITORÍA ANKI DAY REVIEW (ANDROID) ===")
+                        appendLine("Versión: ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_DATE})")
                         appendLine("Modo: ${connectionMode ?: "desconocido"} | Card ID: ${card.id}")
                         appendLine("Mazo: ${card.deckName} | Cara: ${if (isRevealed) "RESPUESTA" else "PREGUNTA"}")
+                        appendLine("CSS del modelo: ${card.css.length} chars")
                         appendLine("Caché multimedia (${mediaDir.absolutePath}): $cachedFilesCount archivo(s)")
                         appendLine()
                         appendLine("--- IMÁGENES ---")
@@ -755,6 +885,9 @@ fun AnkiDayReviewApp(
                         appendLine()
                         appendLine("--- CAMPOS CRUDOS (note.flds) ---")
                         appendLine(card.rawNoteFields.replace("\u001F", " | ").ifBlank { "(vacío)" })
+                        appendLine()
+                        appendLine("--- CSS MODELO ---")
+                        appendLine(card.css.take(1200).ifBlank { "(vacío)" })
                         appendLine()
                         appendLine("--- HTML PREGUNTA ---")
                         appendLine(card.questionHtml.take(1500))
@@ -870,7 +1003,7 @@ fun AnkiDayReviewApp(
 fun AnkiCardWebView(
     htmlContent: String,
     mediaDir: File,
-    onInlineSoundClick: () -> Unit,
+    onInlineSoundClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val currentSoundHandler by rememberUpdatedState(onInlineSoundClick)
@@ -887,12 +1020,14 @@ fun AnkiCardWebView(
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         val url = request?.url?.toString().orEmpty()
-                        if (url.startsWith("playsound:", ignoreCase = true) ||
+                        if (url.startsWith("ankiplayfile:", ignoreCase = true) ||
+                            url.startsWith("ankiplayidx:", ignoreCase = true) ||
+                            url.startsWith("playsound:", ignoreCase = true) ||
                             url.startsWith("sound:", ignoreCase = true) ||
                             url.startsWith("ankiplay:", ignoreCase = true) ||
                             url.contains("play", ignoreCase = true)
                         ) {
-                            currentSoundHandler()
+                            currentSoundHandler(url)
                             return true
                         }
                         return false
@@ -910,11 +1045,7 @@ fun AnkiCardWebView(
                         } catch (_: Exception) {
                             rawName
                         }
-                        val safeName = File(decodedName).name
-                        if (safeName.isEmpty()) return null
-
-                        val candidate = File(currentMediaDir, safeName)
-                        if (!candidate.exists() || !candidate.isFile) return null
+                        val candidate = AnkiDroidContract.resolveMediaFile(currentMediaDir, decodedName) ?: return null
 
                         val mime = when (candidate.extension.lowercase()) {
                             "jpg", "jpeg" -> "image/jpeg"
@@ -925,6 +1056,7 @@ fun AnkiCardWebView(
                             "mp3" -> "audio/mpeg"
                             "ogg" -> "audio/ogg"
                             "wav" -> "audio/wav"
+                            "m4a" -> "audio/mp4"
                             else -> "application/octet-stream"
                         }
                         return try {
@@ -972,20 +1104,40 @@ fun buildCardHtmlDocument(
             <meta charset="utf-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1.0" />
             <style>
-                body {
+                html, body {
                     background-color: $bg;
                     color: $fg;
+                    margin: 0;
+                    padding: 0;
+                    min-height: 100%;
+                }
+                .card {
+                    min-height: 100vh;
+                    box-sizing: border-box;
+                    padding: 20px;
                     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
                     font-size: 20px;
                     line-height: 1.5;
-                    margin: 0;
-                    padding: 20px;
                     text-align: center;
+                    background-color: $bg;
+                    color: $fg;
                 }
                 img {
                     max-width: 100% !important;
                     height: auto !important;
                     border-radius: 10px;
+                }
+                .anki-day-replay-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    margin: 8px 6px;
+                    text-decoration: none;
+                    vertical-align: middle;
+                    -webkit-tap-highlight-color: transparent;
+                }
+                .anki-day-replay-btn svg {
+                    display: block;
                 }
                 hr#answer {
                     border: none;
