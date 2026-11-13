@@ -337,6 +337,93 @@ class TestAnkiDayReview(unittest.TestCase):
         card_data = self.cursor.fetchone()
         self.assertEqual(card_data, (2, 105, 14, 2600))
 
+    def test_15_extraccion_estilos_y_snippet_sin_duplicacion(self):
+        """Prueba 15. extract_styles_and_body separa CSS incrustado y evita CSS crudo en el snippet."""
+        from anki_day_review.ui_dialog import extract_styles_and_body, strip_styles_for_snippet
+        raw = "<style>.card { color: black; }</style><div id='rubric'>4000 Words</div><div>patient</div>"
+        css, body = extract_styles_and_body(raw)
+        self.assertIn(".card { color: black; }", css)
+        self.assertNotIn("<style>", body)
+        self.assertIn("patient", body)
+
+        snippet = strip_styles_for_snippet(raw)
+        self.assertNotIn("color: black", snippet)
+        self.assertEqual(snippet, "4000 Words patient")
+
+    def test_16_reemplazo_botones_reproducir_audio(self):
+        """Prueba 16. Convierte [anki:play:q:0] en enlace clickable (Qt) y botón SVG pycmd (Web)."""
+        from anki_day_review.ui_dialog import replace_play_tags_for_qt, replace_play_tags_for_web
+        raw = "<div>I'm gonna work.</div>[anki:play:q:0]<div>Respuesta</div>[anki:play:a:1]"
+
+        qt_out = replace_play_tags_for_qt(raw)
+        self.assertIn('href="ankiplay://q/0"', qt_out)
+        self.assertIn('href="ankiplay://a/1"', qt_out)
+        self.assertNotIn("[anki:play:", qt_out)
+
+        web_out = replace_play_tags_for_web(raw)
+        self.assertIn("pycmd('day_review_play:q:0')", web_out)
+        self.assertIn("pycmd('day_review_play:a:1')", web_out)
+        self.assertNotIn("[anki:play:", web_out)
+
+    def test_17_ajuste_proporcional_imagenes_qt(self):
+        """Prueba 17. Escala imágenes grandes para que quepan en la ventana manteniendo aspecto."""
+        from anki_day_review.ui_dialog import compute_fitted_dimensions, rewrite_images_for_qt
+        fit_w, fit_h = compute_fitted_dimensions(1200, 1600, max_w=560, max_h=320)
+        self.assertEqual((fit_w, fit_h), (240, 320))
+
+        html_in = '<h2 class="front-word"><img src="haute-couture.jpg" width="1200" height="1600"><br>Elie Saab.</h2>'
+        html_out, count = rewrite_images_for_qt(html_in, media_dir="", max_w=560, max_h=320)
+        self.assertEqual(count, 1)
+        self.assertIn('width="240"', html_out)
+        self.assertIn('height="320"', html_out)
+
+    def test_18_respuesta_sin_duplicar_pregunta(self):
+        """Prueba 18. El reverso usa card.answer() directamente sin anteponer q_html si falta <hr id=answer>."""
+        from anki_day_review.ui_dialog import DayReviewDialog
+
+        class DummyCol:
+            def get_card(self, cid):
+                class DummyCard:
+                    did = 1
+                    def question(self):
+                        return '<style>.card{}</style><div class="frontback1">I am gonna work</div>'
+                    def answer(self):
+                        return '<style>.card{}</style><div class="frontback1">I am gonna work</div><div id="answer"></div><div class="back-content">Voy a trabajar</div>'
+                    def css(self):
+                        return '.card{}'
+                    def question_av_tags(self):
+                        return []
+                    def answer_av_tags(self):
+                        return []
+                return DummyCard()
+
+        captured = {}
+        dlg = DayReviewDialog(None, DummyCol(), [123], {})
+        dlg._set_html = lambda body, css: captured.update({"body": body, "css": css})
+        dlg.session.reveal_answer()
+        dlg._update_display(allow_autoplay=False)
+
+        self.assertEqual(captured["body"].count("I am gonna work"), 1)
+        self.assertIn("Voy a trabajar", captured["body"])
+
+    def test_19_puente_audio_web_y_context_none(self):
+        """Prueba 19. El puente JS responde a day_review_play:q:0 aunque context sea None."""
+        from anki_day_review.ui_dialog import DayReviewDialog
+
+        played = []
+        dlg = DayReviewDialog(None, None, [123], {})
+        dlg._play_av_tag_by_side_and_index = lambda side, idx: played.append((side, idx))
+
+        # Simula llamada vía gui_hooks con context=None
+        res = dlg._on_js_message((False, None), "day_review_play:q:0", None)
+        self.assertEqual(res, (True, None))
+        self.assertEqual(played, [("q", 0)])
+
+        # Simula llamada vía set_bridge_command
+        ok = dlg._on_webview_bridge_cmd("day_review_play:a:1")
+        self.assertTrue(ok)
+        self.assertEqual(played, [("q", 0), ("a", 1)])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
