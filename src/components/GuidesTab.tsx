@@ -173,17 +173,11 @@ export const GuidesTab: React.FC = () => {
 
           <div className="border border-slate-200 rounded-lg p-3 bg-slate-50">
             <span className="font-bold text-slate-800 block mb-1">
-              3. Subir la etiqueta de versión (GitHub Actions creará el .ankiaddon y el .apk automáticamente):
+              3. Generar y publicar el APK en GitHub Releases:
             </span>
-            <div className="bg-slate-900 text-slate-100 p-2.5 rounded font-mono text-[11px] flex items-center justify-between">
-              <code>git tag -a v1.1.0 -m &quot;Desktop + Android APK&quot; &amp;&amp; git push origin v1.1.0</code>
-              <button
-                onClick={() => handleCopy('git tag -a v1.1.0 -m "Desktop + Android APK" && git push origin v1.1.0')}
-                className="text-slate-400 hover:text-white"
-              >
-                {copiedCmd?.includes('v1.1.0') ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-              </button>
-            </div>
+            <p className="text-slate-600 text-[11px]">
+              Al subir cambios a <code>main</code> o <code>master</code> (o desde <strong>Actions → Build AnkiDayReview APK → Run workflow</strong>), GitHub Actions compila y publica automáticamente <code>AnkiDayReview.apk</code> en el Release <code>latest</code>.
+            </p>
           </div>
         </div>
       </div>
@@ -204,18 +198,18 @@ export const GuidesTab: React.FC = () => {
 
         <div className="text-xs text-slate-600 space-y-3 leading-relaxed">
           <p>
-            1. <strong>Descarga desde GitHub (Recomendado)</strong>: Al subir cambios a <code>main</code> / <code>master</code> o pulsar <strong>Actions → Run workflow</strong>, GitHub Actions compila y publica automáticamente <strong><code>AnkiDayReview-android.apk</code></strong> en <strong>Releases (<code>latest</code>)</strong> y en <strong>Artifacts</strong>.
+            1. <strong>Descarga desde GitHub (Recomendado)</strong>: Al subir cambios a <code>main</code> / <code>master</code> o pulsar <strong>Actions → Run workflow</strong>, GitHub Actions compila y publica automáticamente <strong><code>AnkiDayReview.apk</code></strong> en <strong>Releases (<code>latest</code>)</strong> y en <strong>Artifacts</strong>.
           </p>
           <p>
             2. <strong>Compilación local opcional</strong>: Desde la carpeta <code>android_companion</code>, ejecuta:
           </p>
           <div className="bg-slate-900 text-slate-100 p-2.5 rounded font-mono text-[11px] flex items-center justify-between">
-            <code>gradle testDebugUnitTest assembleDebug</code>
+            <code>gradle assembleDebug</code>
             <button
-              onClick={() => handleCopy('gradle testDebugUnitTest assembleDebug')}
+              onClick={() => handleCopy('gradle assembleDebug')}
               className="text-slate-400 hover:text-white"
             >
-              {copiedCmd === 'gradle testDebugUnitTest assembleDebug' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedCmd === 'gradle assembleDebug' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
           </div>
           <p>

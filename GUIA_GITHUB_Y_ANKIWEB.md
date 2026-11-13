@@ -45,7 +45,7 @@ En AnkiDroid la situación es diferente a la del escritorio por la arquitectura 
 - **AnkiDroid no tiene pestaña de "Complementos de AnkiWeb"**: AnkiDroid no ejecuta Python ni el framework Qt, por lo que los complementos de escritorio no son compatibles.
 - **¿Cómo se instala en Android sin terminal?**  
   De la misma manera que instalas cualquier aplicación en tu teléfono:
-  1. Descargas el archivo **`AnkiDayReview-android.apk`** directamente en el móvil (desde GitHub **Releases** o **Actions → Artifacts**).
+  1. Descargas el archivo **`AnkiDayReview.apk`** directamente en el móvil (desde GitHub **Releases (`latest`)** o **Actions → Artifacts**).
   2. En las notificaciones o en la carpeta Descargas de tu teléfono, tocas el archivo `.apk`.
   3. Si es la primera vez, Android te pedirá confirmar *"Permitir instalar aplicaciones de esta fuente"*.
   4. Tocas **«Instalar»**.
@@ -109,21 +109,12 @@ git push -u origin main
 
 ---
 
-## 4. Generar `.ankiaddon` y `.apk` Automáticamente (GitHub Actions)
+## 4. Generar `AnkiDayReview.apk` Automáticamente (GitHub Actions)
 
-El proyecto incluye el archivo **`.github/workflows/ci.yml`**. No necesitas Android Studio ni crear etiquetas obligatorias:
+El archivo **`.github/workflows/ci.yml`** está dedicado exclusivamente a compilar y publicar el `.apk` móvil sin mezclar pasos de escritorio:
 
-### Opción A: Compilación y Release automático (`latest`) al subir a `main` o `master`
-1. Sube tus cambios a `main` o `master` (o ve a **Actions → CI & Release Build → Run workflow**).
+1. Sube tus cambios a `main` o `master` (o ve a **Actions → Build AnkiDayReview APK → Run workflow**).
 2. GitHub Actions automáticamente:
-   - Ejecuta los **19 casos de prueba** de Python y las **pruebas unitarias JUnit** de Android.
-   - Empaqueta **`anki_day_review.ankiaddon`** (Anki Desktop).
-   - Compila y firma **`AnkiDayReview-android.apk`** (Android / AnkiDroid) con JDK 21 + Gradle 8.5.
-   - Publica/actualiza el Release **`latest`** en la pestaña **Releases** con ambos archivos listos para descargar (y también los deja en **Artifacts**).
-
-### Opción B: Crear un Release con etiqueta de versión (`v*`)
-```bash
-git tag -a v1.1.0 -m "Lanzamiento Desktop + Android APK"
-git push origin v1.1.0
-```
-Esto creará un Release fijo con la etiqueta `v1.1.0` y ambos instalables adjuntos.
+   - Configura **JDK 21** y genera `debug.keystore` si no existe.
+   - Configura **Gradle 8.5** y ejecuta `gradle assembleDebug` en `android_companion/`.
+   - Publica/actualiza el Release **`latest`** en la pestaña **Releases** con **`AnkiDayReview.apk`** listo para descargar e instalar en cualquier dispositivo Android (además de subir el artefacto `AnkiDayReview-apk`).

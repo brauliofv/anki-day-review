@@ -25,6 +25,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -135,11 +138,13 @@ class MainActivity : ComponentActivity() {
 fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
+    val scope = rememberCoroutineScope()
 
     var sessionManager by remember { mutableStateOf<ReviewSessionManager?>(null) }
     var sessionRevision by remember { mutableIntStateOf(0) }
     var currentCardContent by remember { mutableStateOf<AnkiDroidContract.CardContent?>(null) }
     var isReviewing by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
     var activeDb by remember { mutableStateOf<SQLiteDatabase?>(null) }
     var mediaDir by remember { mutableStateOf<File?>(null) }
     var decks by remember { mutableStateOf<List<AnkiDroidContract.DeckInfo>>(emptyList()) }
@@ -151,7 +156,7 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
     var isDarkCardMode by remember { mutableStateOf(systemDark) }
     var deckMenuExpanded by remember { mutableStateOf(false) }
 
-    fun reloadStudiedCards(db: SQLiteDatabase, deckId: Long?, order: String) {
+    fun reloadStudiedCards(db: SQLiteDatabase, deckId: Long?, order: String, names: Map<Long, String> = deckNameMap) {
         val cutoffMs = AnkiDroidContract.calculateDayCutoffMs()
         val cardIds = AnkiDroidContract.getStudiedCardsToday(db, cutoffMs, order = order, deckId = deckId)
         availableCount = cardIds.size
@@ -161,7 +166,7 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
             sessionRevision++
             val firstCid = mgr.getCurrentCardId()
             currentCardContent = if (firstCid != null) {
-                AnkiDroidContract.getCardContent(db, firstCid, deckNameMap)
+                AnkiDroidContract.getCardContent(db, firstCid, names)
             } else null
         } else {
             sessionManager = null
@@ -174,40 +179,48 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
-                activeDb?.close()
-                val extracted = AnkiDroidContract.extractCollectionFromUri(context, uri)
-                mediaDir = extracted.mediaDir
-                sourceSummary = extracted.sourceType
+            scope.launch {
+                isLoading = true
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        activeDb?.close()
+                        val extracted = AnkiDroidContract.extractCollectionFromUri(context, uri)
+                        // Apertura estrictamente en SOLO LECTURA (SQLiteDatabase.OPEN_READONLY)
+                        val db = SQLiteDatabase.openDatabase(
+                            extracted.dbFile.absolutePath,
+                            null,
+                            SQLiteDatabase.OPEN_READONLY
+                        )
+                        val loadedDecks = AnkiDroidContract.getDecks(db)
+                        Triple(extracted, db, loadedDecks)
+                    }
+                    val (extracted, db, loadedDecks) = result
+                    mediaDir = extracted.mediaDir
+                    sourceSummary = extracted.sourceType
+                    activeDb = db
+                    decks = loadedDecks
+                    val names = loadedDecks.associate { it.id to it.name }
+                    deckNameMap = names
+                    selectedDeckId = null
 
-                // Apertura estrictamente en SOLO LECTURA (SQLiteDatabase.OPEN_READONLY)
-                val db = SQLiteDatabase.openDatabase(
-                    extracted.dbFile.absolutePath,
-                    null,
-                    SQLiteDatabase.OPEN_READONLY
-                )
-                activeDb = db
+                    reloadStudiedCards(db, null, selectedOrder, names)
 
-                val loadedDecks = AnkiDroidContract.getDecks(db)
-                decks = loadedDecks
-                deckNameMap = loadedDecks.associate { it.id to it.name }
-                selectedDeckId = null
-
-                reloadStudiedCards(db, null, selectedOrder)
-
-                if ((availableCount ?: 0) == 0) {
+                    if ((availableCount ?: 0) == 0) {
+                        Toast.makeText(
+                            context,
+                            "No se encontraron tarjetas estudiadas hoy en esta colección.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } catch (e: Exception) {
                     Toast.makeText(
                         context,
-                        "No se encontraron tarjetas estudiadas hoy en esta colección.",
+                        "Error al abrir la colección: ${e.message}",
                         Toast.LENGTH_LONG
                     ).show()
+                } finally {
+                    isLoading = false
                 }
-            } catch (e: Exception) {
-                Toast.makeText(
-                    context,
-                    "Error al abrir la colección: ${e.message}",
-                    Toast.LENGTH_LONG
-                ).show()
             }
         }
     }
@@ -221,6 +234,7 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .safeDrawingPadding()
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -253,14 +267,27 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Admite respaldos .colpkg / .apkg o el archivo collection.anki2",
+                        text = "Admite respaldos .colpkg / .apkg (exportados con compatibilidad heredada) o collection.anki2",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    Button(onClick = { filePickerLauncher.launch(arrayOf("*/*")) }) {
-                        Text("Cargar collection.anki2 / .colpkg")
+                    Button(
+                        onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                        enabled = !isLoading
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Cargando colección...")
+                        } else {
+                            Text("Cargar collection.anki2 / .colpkg")
+                        }
                     }
 
                     if (sourceSummary != null) {

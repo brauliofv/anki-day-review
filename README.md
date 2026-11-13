@@ -21,11 +21,11 @@ Toda sesión de repaso adicional es **100% de solo lectura**:
 
 | Plataforma | Versiones Soportadas | Artefacto Generado en GitHub | Mecanismo Técnico |
 | :--- | :--- | :--- | :--- |
-| **Anki Desktop (Linux / Win / macOS)** | Anki 2.1.50 hasta Anki 26.x (PyQt6 / PyQt5, incluido Ubuntu Snap) | **`anki_day_review.ankiaddon`** | Complemento Python oficial (`aqt.mw`, botón en mazo + `Ctrl+Alt+R`, doble motor `AnkiWebView` / `QTextBrowser`) |
-| **AnkiDroid (Android)** | Android 8.0 (API 26) hasta Android 14+ | **`AnkiDayReview-android.apk`** | App nativa Kotlin + Jetpack Compose, WebView HTML/CSS/imágenes y SQLite `OPEN_READONLY` vía Storage Access Framework (SAF) |
+| **Anki Desktop (Linux / Win / macOS)** | Anki 2.1.50 hasta Anki 26.x (PyQt6 / PyQt5, incluido Ubuntu Snap) | **`anki_day_review.ankiaddon`** (desde `anki_day_review/`) | Complemento Python oficial (`aqt.mw`, botón en mazo + `Ctrl+Alt+R`, doble motor `AnkiWebView` / `QTextBrowser`) |
+| **AnkiDroid (Android)** | Android 8.0 (API 26) hasta Android 14+ | **`AnkiDayReview.apk`** (GitHub Releases `latest`) | App nativa Kotlin + Jetpack Compose, WebView HTML/CSS/imágenes y SQLite `OPEN_READONLY` vía Storage Access Framework (SAF) |
 
 > **Nota técnica sobre AnkiDroid:**
-> AnkiDroid es una aplicación nativa Android (Java/Kotlin) y **no dispone de intérprete Python ni de sistema de complementos `.ankiaddon`**. Además, *Scoped Storage* en Android 11+ impide leer directamente carpetas privadas de otras apps. Por ello, en Android se distribuye la aplicación independiente **`AnkiDayReview-android.apk`** en `android_companion/`.
+> AnkiDroid es una aplicación nativa Android (Java/Kotlin) y **no dispone de intérprete Python ni de sistema de complementos `.ankiaddon`**. Además, *Scoped Storage* en Android 11+ impide leer directamente carpetas privadas de otras apps. Por ello, en Android se distribuye la aplicación independiente **`AnkiDayReview.apk`** compilada desde `android_companion/`.
 
 ---
 
@@ -47,23 +47,20 @@ Toda sesión de repaso adicional es **100% de solo lectura**:
 
 ---
 
-## 4. Descarga e Instalación desde GitHub
+## 4. Descarga e Instalación desde GitHub (Android APK)
 
-### Opción A: Descargar `.ankiaddon` y `.apk` ya compilados (Sin terminal)
-1. Ve a la pestaña **Releases** de tu repositorio en GitHub (o a la última ejecución en **Actions → Artifacts**).
-2. Descarga:
-   - **Escritorio**: `anki_day_review.ankiaddon` → En Anki ve a **Herramientas → Complementos → «Instalar desde archivo...»**, selecciónalo y reinicia Anki.
-   - **Android**: `AnkiDayReview-android.apk` → Ábrelo en tu teléfono Android, acepta instalar desde esa fuente y tócalo para instalar.
+### Opción A: Descargar `AnkiDayReview.apk` ya compilado (Sin terminal)
+1. Ve a la pestaña **Releases** (`latest`) de tu repositorio en GitHub (o a la última ejecución en **Actions → Artifacts → `AnkiDayReview-apk`**).
+2. Descarga **`AnkiDayReview.apk`** en tu teléfono Android, acepta instalar desde esa fuente y tócalo para instalar.
 
-### Opción B: Cómo se generan automáticamente el `.apk` y `.ankiaddon` en GitHub
-El flujo **`.github/workflows/ci.yml`** compila ambos instalables en la nube de GitHub:
-- **En cada `push` a `main` o `master`** (o ejecutando manualmente desde la pestaña **Actions → Run workflow**): ejecuta todas las pruebas, compila el APK con JDK 21 + Gradle 8.5 y **publica/actualiza automáticamente el Release `latest`** con **`AnkiDayReview-android.apk`** y **`anki_day_review.ankiaddon`** listos para descargar (además de guardarlos en **Artifacts**).
-- **Si prefieres una versión numerada**:
-  ```bash
-  git tag -a v1.1.0 -m "Release Desktop + Android APK"
-  git push origin v1.1.0
-  ```
-  GitHub Actions creará el Release `v1.1.0` con ambos archivos adjuntos.
+### Opción B: Cómo genera GitHub el `.apk` automáticamente
+El flujo **`.github/workflows/ci.yml`** está dedicado exclusivamente a compilar la aplicación móvil **`android_companion/`**:
+- **En cada `push` a `main` o `master`** (o ejecutando manualmente desde **Actions → Build AnkiDayReview APK → Run workflow**):
+  1. Configura **JDK 21** y genera `debug.keystore` si no existe.
+  2. Configura **Gradle 8.5** y ejecuta `gradle assembleDebug` en `android_companion/`.
+  3. Publica/actualiza automáticamente el Release **`latest`** con **`AnkiDayReview.apk`** listo para instalar en dispositivos móviles (y guarda también el artefacto `AnkiDayReview-apk`).
+
+> Para **Anki Desktop**, descarga `anki_day_review.ankiaddon` desde el generador de la aplicación web o comprime los archivos de `anki_day_review/` e instálalo desde **Herramientas → Complementos → «Instalar desde archivo...»**.
 
 ---
 
@@ -81,7 +78,7 @@ El flujo **`.github/workflows/ci.yml`** compila ambos instalables en la nube de 
 ```text
 anki-day-review/
 ├── .github/workflows/
-│   └── ci.yml                             # CI/CD: Tests + .ankiaddon + Android .apk + GitHub Release
+│   └── ci.yml                             # Workflow Android: JDK 21 + Gradle 8.5 -> AnkiDayReview.apk (Release latest)
 ├── anki_day_review/                       # Complemento para Anki Desktop (Python / PyQt6 & PyQt5)
 │   ├── __init__.py                        # Hooks de mazo, menú Herramientas y atajo Ctrl+Alt+R
 │   ├── day_review_logic.py                # Cutoff de día (rollover) y consultas SQL solo lectura

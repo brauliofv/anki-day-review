@@ -191,7 +191,7 @@ Opción 2: O descomprime esta carpeta en ~/.local/share/Anki2/addons21/anki_day_
               <strong>Para código numérico (AnkiWeb):</strong> Puedes subir este <code>.ankiaddon</code> a <a href="https://ankiweb.net/shared/addons/" target="_blank" rel="noreferrer" className="text-blue-600 underline font-semibold">ankiweb.net/shared/addons</a>. AnkiWeb te dará un código (ej. <code>123456789</code>) que cualquier usuario podrá escribir en «Descargar complementos».
             </li>
             <li>
-              <strong>En AnkiDroid:</strong> No existe tienda de complementos en la app Android. Se instala como una app estándar descargando <strong><code>AnkiDayReview-android.apk</code></strong> desde <strong>GitHub Releases</strong> (o <strong>Actions → Artifacts</strong>) y tocándolo para instalar con 1 toque.
+              <strong>En AnkiDroid:</strong> No existe tienda de complementos en la app Android. Se instala como una app estándar descargando <strong><code>AnkiDayReview.apk</code></strong> desde <strong>GitHub Releases</strong> (o <strong>Actions → Artifacts</strong>) y tocándolo para instalar con 1 toque.
             </li>
           </ul>
         </div>
