@@ -109,24 +109,21 @@ git push -u origin main
 
 ---
 
-## 4. Crear Versiones y Generar `.ankiaddon` y `.apk` Automáticos (GitHub Actions)
+## 4. Generar `.ankiaddon` y `.apk` Automáticamente (GitHub Actions)
 
-El proyecto incluye el archivo **`.github/workflows/ci.yml`**. Cada vez que subes cambios a `main` o creas una etiqueta de versión (*tag*), GitHub compila automáticamente ambos paquetes:
+El proyecto incluye el archivo **`.github/workflows/ci.yml`**. No necesitas Android Studio ni crear etiquetas obligatorias:
 
-### Opción A: Crear un Release público con etiqueta (`v*`)
+### Opción A: Compilación y Release automático (`latest`) al subir a `main` o `master`
+1. Sube tus cambios a `main` o `master` (o ve a **Actions → CI & Release Build → Run workflow**).
+2. GitHub Actions automáticamente:
+   - Ejecuta los **19 casos de prueba** de Python y las **pruebas unitarias JUnit** de Android.
+   - Empaqueta **`anki_day_review.ankiaddon`** (Anki Desktop).
+   - Compila y firma **`AnkiDayReview-android.apk`** (Android / AnkiDroid) con JDK 21 + Gradle 8.5.
+   - Publica/actualiza el Release **`latest`** en la pestaña **Releases** con ambos archivos listos para descargar (y también los deja en **Artifacts**).
+
+### Opción B: Crear un Release con etiqueta de versión (`v*`)
 ```bash
-# 1. Crear una etiqueta de versión v1.1.0
 git tag -a v1.1.0 -m "Lanzamiento Desktop + Android APK"
-
-# 2. Subir la etiqueta a GitHub
 git push origin v1.1.0
 ```
-
-GitHub Actions automáticamente:
-1. Ejecutará los **19 casos de prueba** de Python y las **pruebas unitarias JUnit** de Android.
-2. Empaquetará **`anki_day_review.ankiaddon`** (Anki Desktop).
-3. Compilará **`AnkiDayReview-android.apk`** (Android / AnkiDroid).
-4. Creará una entrada en la pestaña **Releases** de tu repositorio donde tú y tus usuarios podrán descargar tanto el `.ankiaddon` como el `.apk` directamente desde el navegador o teléfono.
-
-### Opción B: Compilar sin crear Release (desde la pestaña Actions)
-En cada `push` a `main`, o entrando en GitHub a **Actions → CI & Release Build → Run workflow**, encontrarás ambos archivos listos para descargar en la sección **Artifacts** al finalizar la ejecución.
+Esto creará un Release fijo con la etiqueta `v1.1.0` y ambos instalables adjuntos.

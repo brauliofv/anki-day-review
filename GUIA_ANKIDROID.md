@@ -52,11 +52,11 @@ La aplicación `android_companion` opera según el siguiente flujo de seguridad 
 ## 3. Cómo Obtener e Instalar el APK (GitHub o Compilación Local)
 
 ### Opción A: Descargar el APK directamente desde GitHub (Recomendado, sin Android Studio)
-1. Cada actualización subida a GitHub ejecuta **`.github/workflows/ci.yml`**, que compila **`AnkiDayReview-android.apk`**.
+1. Cada `push` a `main` o `master` (o clic en **Actions → Run workflow**) ejecuta **`.github/workflows/ci.yml`**, que compila **`AnkiDayReview-android.apk`** y actualiza el Release **`latest`**.
 2. Entra en tu repositorio de GitHub:
-   - Pestaña **Releases** (al publicar una etiqueta `v*`), o
+   - Pestaña **Releases** (`latest` o etiqueta `v*`), o
    - Pestaña **Actions** → última ejecución → sección **Artifacts** (`anki_day_review-android-apk`).
-3. Descarga el archivo `.apk` en tu teléfono Android, tócalo para abrirlo y confirma **Instalar**.
+3. Descarga el archivo **`AnkiDayReview-android.apk`** en tu teléfono Android, tócalo para abrirlo y confirma **Instalar**.
 
 ### Opción B: Compilación local desde terminal
 Requisitos: JDK 17, Android SDK (API 34) y Gradle 8.5 (o Android Studio Iguana+).

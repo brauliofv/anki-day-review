@@ -204,7 +204,7 @@ export const GuidesTab: React.FC = () => {
 
         <div className="text-xs text-slate-600 space-y-3 leading-relaxed">
           <p>
-            1. <strong>Descarga desde GitHub (Recomendado)</strong>: Al subir cambios a <code>main</code> o publicar una etiqueta <code>v*</code>, GitHub Actions compila automáticamente <strong><code>AnkiDayReview-android.apk</code></strong> en <strong>Releases</strong> (o en <strong>Actions → Artifacts</strong>).
+            1. <strong>Descarga desde GitHub (Recomendado)</strong>: Al subir cambios a <code>main</code> / <code>master</code> o pulsar <strong>Actions → Run workflow</strong>, GitHub Actions compila y publica automáticamente <strong><code>AnkiDayReview-android.apk</code></strong> en <strong>Releases (<code>latest</code>)</strong> y en <strong>Artifacts</strong>.
           </p>
           <p>
             2. <strong>Compilación local opcional</strong>: Desde la carpeta <code>android_companion</code>, ejecuta:

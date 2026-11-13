@@ -2,11 +2,18 @@ name: CI & Release Build (Desktop + Android APK)
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ main, master ]
     tags: [ "v*" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test-desktop:
@@ -22,8 +29,7 @@ jobs:
           python-version: "3.12"
 
       - name: Run Anki Day Review Unit & Integrity Tests
-        run: |
-          python3 tests/test_anki_day_review.py
+        run: python3 tests/test_anki_day_review.py
 
   build-ankiaddon:
     name: Build Desktop .ankiaddon Package
@@ -53,30 +59,41 @@ jobs:
   build-android-apk:
     name: Build & Test Android Companion APK
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
+          java-version: "21"
           distribution: "temurin"
-          java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Ensure Android SDK Licenses & Debug Keystore
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
+            mkdir -p "$ANDROID_HOME/licenses"
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Setup Gradle 8.5
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.5"
 
-      - name: Run Android Unit Tests & Build APK
+      - name: Run Android Unit Tests & Build Debug APK
         working-directory: android_companion
-        run: |
-          gradle testDebugUnitTest assembleDebug --no-daemon
+        run: gradle testDebugUnitTest assembleDebug --no-daemon --warning-mode summary
 
-      - name: Prepare Release APK
+      - name: Prepare APK for Release
         run: |
           mkdir -p release
           cp android_companion/app/build/outputs/apk/debug/app-debug.apk release/AnkiDayReview-android.apk
@@ -87,17 +104,12 @@ jobs:
           name: anki_day_review-android-apk
           path: release/AnkiDayReview-android.apk
 
-  create-github-release:
-    name: Create GitHub Release (Desktop + Android)
-    if: startsWith(github.ref, 'refs/tags/v')
+  publish-github-release:
+    name: Publish GitHub Release (Desktop + Android APK)
+    if: github.event_name != 'pull_request'
     needs: [test-desktop, build-ankiaddon, build-android-apk]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
       - name: Download .ankiaddon
         uses: actions/download-artifact@v4
         with:
@@ -110,10 +122,28 @@ jobs:
           name: anki_day_review-android-apk
           path: release
 
-      - name: Create Release with .ankiaddon & .apk
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            release/anki_day_review.ankiaddon
-            release/AnkiDayReview-android.apk
-          generate_release_notes: true
+      - name: Publish Release with .ankiaddon & .apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            TITLE="Anki Day Review ${TAG_NAME} (Desktop + Android APK)"
+            if gh release view "$TAG_NAME" > /dev/null 2>&1; then
+              gh release delete "$TAG_NAME" --yes
+            fi
+          else
+            TAG_NAME="latest"
+            TITLE="Anki Day Review (Última Compilación: Desktop + Android APK)"
+            if gh release view latest > /dev/null 2>&1; then
+              gh release delete latest --yes --cleanup-tag
+            fi
+          fi
+
+          gh release create "$TAG_NAME" \
+            release/AnkiDayReview-android.apk \
+            release/anki_day_review.ankiaddon \
+            --target "$GITHUB_SHA" \
+            --title "$TITLE" \
+            --notes "Compilación automática lista para instalar: descárga 'AnkiDayReview-android.apk' en tu teléfono Android y 'anki_day_review.ankiaddon' en Anki Desktop (Herramientas → Complementos → Instalar desde archivo)." \
+            --latest=true

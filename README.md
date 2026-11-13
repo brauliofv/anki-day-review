@@ -55,15 +55,15 @@ Toda sesión de repaso adicional es **100% de solo lectura**:
    - **Escritorio**: `anki_day_review.ankiaddon` → En Anki ve a **Herramientas → Complementos → «Instalar desde archivo...»**, selecciónalo y reinicia Anki.
    - **Android**: `AnkiDayReview-android.apk` → Ábrelo en tu teléfono Android, acepta instalar desde esa fuente y tócalo para instalar.
 
-### Opción B: Cómo generar automáticamente el `.apk` y `.ankiaddon` en GitHub
+### Opción B: Cómo se generan automáticamente el `.apk` y `.ankiaddon` en GitHub
 El flujo **`.github/workflows/ci.yml`** compila ambos instalables en la nube de GitHub:
-- **En cada `push` a `main`** (o ejecutando manualmente desde la pestaña **Actions → Run workflow**): ejecuta todas las pruebas y deja `anki_day_review.ankiaddon` y `AnkiDayReview-android.apk` en **Artifacts**.
-- **Al publicar una etiqueta de versión**:
+- **En cada `push` a `main` o `master`** (o ejecutando manualmente desde la pestaña **Actions → Run workflow**): ejecuta todas las pruebas, compila el APK con JDK 21 + Gradle 8.5 y **publica/actualiza automáticamente el Release `latest`** con **`AnkiDayReview-android.apk`** y **`anki_day_review.ankiaddon`** listos para descargar (además de guardarlos en **Artifacts**).
+- **Si prefieres una versión numerada**:
   ```bash
   git tag -a v1.1.0 -m "Release Desktop + Android APK"
   git push origin v1.1.0
   ```
-  GitHub Actions crea automáticamente un **GitHub Release** público con ambos archivos listos para descargar desde cualquier móvil o PC.
+  GitHub Actions creará el Release `v1.1.0` con ambos archivos adjuntos.
 
 ---
 
