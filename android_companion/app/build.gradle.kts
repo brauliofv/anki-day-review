@@ -14,9 +14,10 @@ android {
         versionCode = 2
         versionName = "1.1.0"
 
-        val buildDateStr = java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC)
-            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'"))
-        buildConfigField("String", "BUILD_DATE", "\"$buildDateStr\"")
+        val buildDateStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+        resValue("string", "app_version_info", "Versión $versionName (comp. $versionCode) • $buildDateStr")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -42,7 +43,6 @@ android {
     }
     buildFeatures {
         compose = true
-        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.8"

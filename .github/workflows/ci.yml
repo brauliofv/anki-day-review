@@ -44,7 +44,7 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android_companion
-        run: gradle assembleDebug --no-daemon --warning-mode summary
+        run: gradle assembleDebug --no-daemon --stacktrace --warning-mode summary
 
       - name: Prepare APK for Release
         run: |

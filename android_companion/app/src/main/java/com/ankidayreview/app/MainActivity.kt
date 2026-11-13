@@ -242,6 +242,7 @@ fun AnkiDayReviewApp(
     var activeDb by remember { mutableStateOf<SQLiteDatabase?>(null) }
     var mediaDir by remember { mutableStateOf(AnkiDroidContract.getPersistentMediaDir(context)) }
     var cachedMediaCount by remember { mutableIntStateOf(mediaDir.listFiles()?.size ?: 0) }
+    val versionInfoText = remember { context.getString(R.string.app_version_info) }
     var decks by remember { mutableStateOf<List<AnkiDroidContract.DeckInfo>>(emptyList()) }
     var deckNameMap by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
     var selectedDeckId by remember { mutableStateOf<Long?>(null) }
@@ -733,7 +734,7 @@ fun AnkiDayReviewApp(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         OutlinedButton(
-                            onClick = { mediaFolderPickerLauncher.launch(null) },
+                            onClick = { mediaFolderPickerLauncher.launch(null as Uri?) },
                             enabled = !isLoading,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -764,7 +765,7 @@ fun AnkiDayReviewApp(
 
                 // Pie de página con versión y fecha de compilación
                 Text(
-                    text = "Versión ${BuildConfig.VERSION_NAME} (comp. ${BuildConfig.VERSION_CODE}) • ${BuildConfig.BUILD_DATE}",
+                    text = versionInfoText,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -866,7 +867,7 @@ fun AnkiDayReviewApp(
 
                     val reportText = buildString {
                         appendLine("=== AUDITORÍA ANKI DAY REVIEW (ANDROID) ===")
-                        appendLine("Versión: ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_DATE})")
+                        appendLine(versionInfoText)
                         appendLine("Modo: ${connectionMode ?: "desconocido"} | Card ID: ${card.id}")
                         appendLine("Mazo: ${card.deckName} | Cara: ${if (isRevealed) "RESPUESTA" else "PREGUNTA"}")
                         appendLine("CSS del modelo: ${card.css.length} chars")

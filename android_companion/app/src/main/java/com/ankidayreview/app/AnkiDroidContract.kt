@@ -12,7 +12,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.URLEncoder
-import java.util.ArrayDeque
 import java.util.Calendar
 import java.util.zip.ZipInputStream
 
@@ -462,7 +461,10 @@ object AnkiDroidContract {
         val resolver = context.contentResolver
         val mediaDir = getPersistentMediaDir(context)
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val queue = ArrayDeque<Pair<String, Int>>()
+        if (rootDocId.isNullOrBlank()) {
+            return MediaImportResult(importedCount = 0, totalCachedCount = mediaDir.listFiles()?.size ?: 0)
+        }
+        val queue = mutableListOf<Pair<String, Int>>()
         val visited = mutableSetOf<String>()
         queue.add(rootDocId to 0)
         var imported = 0
@@ -474,7 +476,7 @@ object AnkiDroidContract {
         )
 
         while (queue.isNotEmpty()) {
-            val (docId, depth) = queue.removeFirst()
+            val (docId, depth) = queue.removeAt(0)
             if (!visited.add(docId) || depth > 4) continue
 
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
