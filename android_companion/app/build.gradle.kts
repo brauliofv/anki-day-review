@@ -1,3 +1,8 @@
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -14,9 +19,9 @@ android {
         versionCode = 2
         versionName = "1.1.0"
 
-        val buildDateStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", java.util.Locale.US).apply {
-            timeZone = java.util.TimeZone.getTimeZone("UTC")
-        }.format(java.util.Date())
+        val buildDateStr = SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date())
         resValue("string", "app_version_info", "Versión $versionName (comp. $versionCode) • $buildDateStr")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
