@@ -44,10 +44,18 @@ object AnkiDroidContract {
         val plainAnswerText: String = "",
         val questionAudioFiles: List<String> = emptyList(),
         val answerAudioFiles: List<String> = emptyList(),
+        val imageFiles: List<String> = emptyList(),
+        val rawNoteFields: String = "",
         val deckName: String = "Colección Anki",
         val isCloze: Boolean = false,
         val clozeOrdinal: Int = 1
     )
+
+    fun getPersistentMediaDir(context: Context): File {
+        return File(context.filesDir, "anki_media_cache").apply {
+            if (!exists()) mkdirs()
+        }
+    }
 
     data class ApiCollectionResult(
         val decks: List<DeckInfo>,
@@ -122,18 +130,29 @@ object AnkiDroidContract {
             }
 
             val noteIds = mutableListOf<Long>()
+            val noteFieldsMap = mutableMapOf<Long, String>()
             val notesUri = Uri.parse("content://$ANKIDROID_AUTHORITY/notes")
             resolver.query(notesUri, null, "rated:1", null, null)?.use { c ->
                 val idIdx = c.getColumnIndex("_id")
+                val fldsIdx = c.getColumnIndex("flds")
                 while (c.moveToNext()) {
                     if (idIdx >= 0) {
-                        noteIds.add(c.getLong(idIdx))
+                        val nid = c.getLong(idIdx)
+                        noteIds.add(nid)
+                        if (fldsIdx >= 0) {
+                            noteFieldsMap[nid] = c.getString(fldsIdx).orEmpty()
+                        }
                     }
                 }
             }
 
             val loadedCards = mutableListOf<CardContent>()
             for (noteId in noteIds) {
+                val rawNoteFields = noteFieldsMap[noteId].orEmpty()
+                val noteFieldParts = rawNoteFields.split("\u001F")
+                val noteFront = noteFieldParts.getOrNull(0).orEmpty()
+                val noteBack = noteFieldParts.drop(1).joinToString(" ")
+
                 val cardsUri = Uri.parse("content://$ANKIDROID_AUTHORITY/notes/$noteId/cards")
                 resolver.query(cardsUri, null, null, null, null)?.use { c ->
                     val ordIdx = c.getColumnIndex("card_ord")
@@ -156,10 +175,25 @@ object AnkiDroidContract {
                         val aSimple = if (aSimpleIdx >= 0) c.getString(aSimpleIdx).orEmpty() else ""
                         val aPure = if (aPureIdx >= 0) c.getString(aPureIdx).orEmpty() else ""
 
-                        val cleanQ = rawQuestion.ifBlank { qSimple.ifBlank { "Pregunta" } }
+                        val cleanQ = rawQuestion.ifBlank { qSimple.ifBlank { noteFront.ifBlank { "Pregunta" } } }
                             .replace(Regex("""\[sound:.*?]"""), "")
                         val cleanA = rawAnswer.ifBlank { aPure.ifBlank { aSimple.ifBlank { cleanQ } } }
                             .replace(Regex("""\[sound:.*?]"""), "")
+
+                        val qAudio = extractSoundFiles(rawQuestion)
+                            .ifEmpty { extractSoundFiles(noteFront) }
+                            .ifEmpty { extractSoundFiles(rawNoteFields) }
+                        val aAudio = extractSoundFiles(rawAnswer)
+                            .ifEmpty { extractSoundFiles(noteBack) }
+                            .ifEmpty { qAudio }
+                        val images = extractImageFiles("$rawQuestion $rawAnswer $rawNoteFields")
+
+                        val plainQ = qSimple.ifBlank { toPlainSpeechText(rawQuestion) }
+                            .ifBlank { toPlainSpeechText(noteFront) }
+                        val plainA = aPure.ifBlank { aSimple }
+                            .ifBlank { toPlainSpeechText(rawAnswer) }
+                            .ifBlank { toPlainSpeechText(noteBack) }
+                            .ifBlank { plainQ }
 
                         val syntheticId = noteId * 1000L + cardOrd
                         loadedCards.add(
@@ -168,10 +202,12 @@ object AnkiDroidContract {
                                 questionHtml = cleanQ,
                                 answerHtml = cleanA,
                                 css = "",
-                                plainQuestionText = qSimple.ifBlank { toPlainSpeechText(rawQuestion) },
-                                plainAnswerText = aPure.ifBlank { aSimple }.ifBlank { toPlainSpeechText(rawAnswer) },
-                                questionAudioFiles = extractSoundFiles(rawQuestion),
-                                answerAudioFiles = extractSoundFiles(rawAnswer),
+                                plainQuestionText = plainQ,
+                                plainAnswerText = plainA,
+                                questionAudioFiles = qAudio,
+                                answerAudioFiles = aAudio,
+                                imageFiles = images,
+                                rawNoteFields = rawNoteFields,
                                 deckName = deckNameMap[cardDeckId] ?: "AnkiDroid"
                             )
                         )
@@ -229,8 +265,7 @@ object AnkiDroidContract {
         }
         workDir.mkdirs()
 
-        val mediaDir = File(workDir, "media_files")
-        mediaDir.mkdirs()
+        val mediaDir = getPersistentMediaDir(context)
 
         val rawCopy = File(workDir, "selected_input.bin")
         context.contentResolver.openInputStream(uri)?.use { input ->
@@ -301,7 +336,9 @@ object AnkiDroidContract {
                         val safeName = File(rawName).name
                         val numbered = File(numberedMediaDir, idx)
                         if (safeName.isNotEmpty() && numbered.exists()) {
-                            numbered.renameTo(File(mediaDir, safeName))
+                            val target = File(mediaDir, safeName)
+                            numbered.copyTo(target, overwrite = true)
+                            numbered.delete()
                         }
                     }
                 }
@@ -424,6 +461,18 @@ object AnkiDroidContract {
     }
 
     /**
+     * Extrae nombres de imágenes de etiquetas <img src="...">.
+     */
+    fun extractImageFiles(html: String): List<String> {
+        val regex = Regex("""<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        return regex.findAll(html)
+            .map { File(it.groupValues[1].trim().substringBefore("?")).name }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+    }
+
+    /**
      * Procesa texto con sintaxis Cloze {{c1::oculto::pista}}.
      */
     fun renderClozeText(text: String, clozeOrdinal: Int = 1, reveal: Boolean = false): String {
@@ -449,9 +498,12 @@ object AnkiDroidContract {
      * Limpia etiquetas [sound:...] y HTML para lectura en voz alta (TTS).
      */
     fun toPlainSpeechText(html: String): String {
+        val multilineIgnoreCase = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         return html
             .replace(Regex("""\[sound:.*?]"""), " ")
-            .replace(Regex("""<style\b[^>]*>.*?</style>""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\[anki:play:[^\]]*]"""), " ")
+            .replace(Regex("""<style\b[^>]*>.*?</style>""", multilineIgnoreCase), " ")
+            .replace(Regex("""<script\b[^>]*>.*?</script>""", multilineIgnoreCase), " ")
             .replace(Regex("""<[^>]*>"""), " ")
             .replace("&nbsp;", " ")
             .replace("&amp;", "&")
@@ -511,6 +563,7 @@ object AnkiDroidContract {
 
                 val qAudio = extractSoundFiles(rawFront)
                 val aAudio = extractSoundFiles(if (rawRest.isNotBlank()) rawRest else rawFront)
+                val images = extractImageFiles("$rawFront $rawRest")
 
                 content = CardContent(
                     id = cardId,
@@ -521,6 +574,8 @@ object AnkiDroidContract {
                     plainAnswerText = toPlainSpeechText(if (rawRest.isNotBlank()) rawRest else rawFront),
                     questionAudioFiles = qAudio,
                     answerAudioFiles = aAudio,
+                    imageFiles = images,
+                    rawNoteFields = flds,
                     deckName = deckName,
                     isCloze = isCloze,
                     clozeOrdinal = clozeOrd

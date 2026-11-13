@@ -70,4 +70,28 @@ class ReviewSessionManagerTest {
         val files = AnkiDroidContract.extractSoundFiles(html)
         assertEquals(listOf("patient_us.mp3", "example.ogg"), files)
     }
+
+    @Test
+    fun extractImageFilesParsesAndDeduplicatesImageSrcs() {
+        val html = """<img src="media/patient.jpg?v=1"> <img src='patient.jpg'> <img class="hero" SRC="word_pic.png" />"""
+        val images = AnkiDroidContract.extractImageFiles(html)
+        assertEquals(listOf("patient.jpg", "word_pic.png"), images)
+    }
+
+    @Test
+    fun toPlainSpeechTextStripsMultilineStyleAndAnkiPlayTags() {
+        val html = """
+            <style>
+            .card {
+              color: black;
+              font-size: 20px;
+            }
+            </style>
+            <div>positive</div>
+            [sound:positive.mp3]
+            [anki:play:q:0]
+        """.trimIndent()
+        val speech = AnkiDroidContract.toPlainSpeechText(html)
+        assertEquals("positive", speech)
+    }
 }

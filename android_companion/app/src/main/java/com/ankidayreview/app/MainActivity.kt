@@ -1,12 +1,18 @@
 package com.ankidayreview.app
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,12 +38,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.net.URLDecoder
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
+    private var ttsStatusText: String = "Inicializando motor TTS..."
+    private var lastAudioLog: String = "Sin reproducciones aún"
     private var mediaPlayer: MediaPlayer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,6 +55,11 @@ class MainActivity : ComponentActivity() {
 
         tts = TextToSpeech(this) { status ->
             ttsReady = (status == TextToSpeech.SUCCESS)
+            ttsStatusText = if (ttsReady) {
+                "TTS listo (SUCCESS)"
+            } else {
+                "TTS error init (código $status)"
+            }
         }
 
         setContent {
@@ -57,6 +73,9 @@ class MainActivity : ComponentActivity() {
                     AnkiDayReviewApp(
                         onPlayAudio = { audioFiles, mediaDir, fallbackText ->
                             playCardAudio(audioFiles, mediaDir, fallbackText)
+                        },
+                        getAudioDiagnostics = {
+                            "TTS: $ttsStatusText | Último audio: $lastAudioLog"
                         }
                     )
                 }
@@ -69,8 +88,11 @@ class MainActivity : ComponentActivity() {
         if (mediaDir != null && audioFiles.isNotEmpty()) {
             val existingFiles = audioFiles.map { File(mediaDir, it) }.filter { it.exists() && it.isFile }
             if (existingFiles.isNotEmpty()) {
+                lastAudioLog = "MediaPlayer archivo real: ${existingFiles.joinToString { it.name }}"
                 playSequentialFiles(existingFiles, 0)
                 return
+            } else {
+                lastAudioLog = "Archivo(s) no hallado(s) en caché (${audioFiles.joinToString()}); usando TTS"
             }
         }
         speakText(fallbackText)
@@ -88,7 +110,8 @@ class MainActivity : ComponentActivity() {
                     }
                     playSequentialFiles(files, index + 1)
                 }
-                setOnErrorListener { mp, _, _ ->
+                setOnErrorListener { mp, what, extra ->
+                    lastAudioLog = "Error MediaPlayer (what=$what, extra=$extra)"
                     mp.release()
                     if (mediaPlayer === mp) {
                         mediaPlayer = null
@@ -99,7 +122,8 @@ class MainActivity : ComponentActivity() {
                 start()
             }
             mediaPlayer = player
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastAudioLog = "Excepción MediaPlayer: ${e.message}"
             mediaPlayer?.release()
             mediaPlayer = null
         }
@@ -116,16 +140,35 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun speakText(text: String) {
-        if (!ttsReady || text.isBlank()) return
+        if (text.isBlank()) {
+            lastAudioLog = "Texto TTS vacío (nada que leer)"
+            Toast.makeText(this, "No hay texto legible ni archivo de audio en caché.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!ttsReady) {
+            lastAudioLog = "TTS no listo ($ttsStatusText)"
+            Toast.makeText(this, "Motor de voz ($ttsStatusText) no disponible.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
         val hasJapanese = text.any { it in '\u3040'..'\u30FF' || it in '\u4E00'..'\u9FAF' }
-        val isAsciiEnglish = text.all { it.code < 128 }
+        val hasSpanishAccents = text.any { it in "áéíóúñüÁÉÍÓÚÑÜ¿¡" }
+        val asciiLetters = text.count { it in 'a'..'z' || it in 'A'..'Z' }
         val locale = when {
             hasJapanese -> Locale.JAPANESE
-            isAsciiEnglish -> Locale.US
+            !hasSpanishAccents && asciiLetters >= 2 -> Locale.US
             else -> Locale.forLanguageTag("es-ES")
         }
-        tts?.language = locale
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "anki_day_review_tts")
+
+        var langRes = tts?.setLanguage(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED
+        var usedLocale = locale
+        if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+            usedLocale = Locale.getDefault()
+            langRes = tts?.setLanguage(usedLocale) ?: TextToSpeech.LANG_NOT_SUPPORTED
+        }
+
+        val speakRes = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "anki_day_review_tts")
+        lastAudioLog = "TTS locale=${usedLocale.toLanguageTag()} langRes=$langRes speakRes=$speakRes text='${text.take(40)}'"
     }
 
     override fun onDestroy() {
@@ -137,7 +180,10 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
+fun AnkiDayReviewApp(
+    onPlayAudio: (List<String>, File?, String) -> Unit,
+    getAudioDiagnostics: () -> String
+) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val scope = rememberCoroutineScope()
@@ -151,8 +197,9 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
     var currentCardContent by remember { mutableStateOf<AnkiDroidContract.CardContent?>(null) }
     var isReviewing by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
+    var showAuditDialog by remember { mutableStateOf(false) }
     var activeDb by remember { mutableStateOf<SQLiteDatabase?>(null) }
-    var mediaDir by remember { mutableStateOf<File?>(null) }
+    var mediaDir by remember { mutableStateOf(AnkiDroidContract.getPersistentMediaDir(context)) }
     var decks by remember { mutableStateOf<List<AnkiDroidContract.DeckInfo>>(emptyList()) }
     var deckNameMap by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
     var selectedDeckId by remember { mutableStateOf<Long?>(null) }
@@ -203,7 +250,7 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
                 }
                 activeDb?.close()
                 activeDb = null
-                mediaDir = null
+                mediaDir = AnkiDroidContract.getPersistentMediaDir(context)
                 connectionMode = "api"
                 sourceSummary = "Conexión directa con AnkiDroid (Solo Lectura)"
                 decks = result.decks
@@ -604,7 +651,7 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
             val card = currentCardContent
             if (manager != null && card != null && rev >= 0) {
                 val isRevealed = manager.isAnswerRevealed
-                // Barra superior de progreso + tema + Audio/TTS
+                // Barra superior de progreso + tema + Auditoría + Audio/TTS
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -613,17 +660,30 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
                     Text(
                         text = "${manager.progressText} • ${card.deckName}",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
+                        maxLines = 2,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = { isDarkCardMode = !isDarkCardMode }) {
-                        Text(if (isDarkCardMode) "☀️ Claro" else "🌙 Oscuro", fontSize = 12.sp)
+                    TextButton(
+                        onClick = { showAuditDialog = true },
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        Text("🔍", fontSize = 13.sp)
                     }
-                    TextButton(onClick = {
-                        val audioList = if (isRevealed) card.answerAudioFiles else card.questionAudioFiles
-                        val txt = if (isRevealed) card.plainAnswerText else card.plainQuestionText
-                        onPlayAudio(audioList, mediaDir, txt)
-                    }) {
+                    TextButton(
+                        onClick = { isDarkCardMode = !isDarkCardMode },
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        Text(if (isDarkCardMode) "☀️" else "🌙", fontSize = 13.sp)
+                    }
+                    TextButton(
+                        onClick = {
+                            val audioList = if (isRevealed) card.answerAudioFiles else card.questionAudioFiles
+                            val txt = if (isRevealed) card.plainAnswerText else card.plainQuestionText
+                            onPlayAudio(audioList, mediaDir, txt)
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
                         Text("🔊 Audio", fontSize = 12.sp)
                     }
                 }
@@ -643,12 +703,98 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
                         customCss = card.css,
                         darkMode = isDarkCardMode
                     )
-                    val baseUrl = mediaDir?.let { "file://${it.absolutePath}/" } ?: "about:blank"
 
                     AnkiCardWebView(
                         htmlContent = fullHtml,
-                        baseUrl = baseUrl,
+                        mediaDir = mediaDir,
+                        onInlineSoundClick = {
+                            val audioList = if (isRevealed) card.answerAudioFiles else card.questionAudioFiles
+                            val txt = if (isRevealed) card.plainAnswerText else card.plainQuestionText
+                            onPlayAudio(audioList, mediaDir, txt)
+                        },
                         modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (showAuditDialog) {
+                    val cachedFilesCount = mediaDir.listFiles()?.size ?: 0
+                    val imgStatus = if (card.imageFiles.isEmpty()) {
+                        "Ninguna detectada"
+                    } else {
+                        card.imageFiles.joinToString("\n") { name ->
+                            val ok = File(mediaDir, name).exists()
+                            "  • $name (${if (ok) "en caché" else "NO encontrada en caché"})"
+                        }
+                    }
+                    val allAudio = (card.questionAudioFiles + card.answerAudioFiles).distinct()
+                    val audioStatus = if (allAudio.isEmpty()) {
+                        "Ninguno [sound:...] detectado"
+                    } else {
+                        allAudio.joinToString("\n") { name ->
+                            val ok = File(mediaDir, name).exists()
+                            "  • $name (${if (ok) "en caché" else "NO encontrada en caché"})"
+                        }
+                    }
+
+                    val reportText = buildString {
+                        appendLine("=== AUDITORÍA ANKI DAY REVIEW (ANDROID) ===")
+                        appendLine("Modo: ${connectionMode ?: "desconocido"} | Card ID: ${card.id}")
+                        appendLine("Mazo: ${card.deckName} | Cara: ${if (isRevealed) "RESPUESTA" else "PREGUNTA"}")
+                        appendLine("Caché multimedia (${mediaDir.absolutePath}): $cachedFilesCount archivo(s)")
+                        appendLine()
+                        appendLine("--- IMÁGENES ---")
+                        appendLine(imgStatus)
+                        appendLine()
+                        appendLine("--- AUDIOS [sound:...] ---")
+                        appendLine(audioStatus)
+                        appendLine()
+                        appendLine("--- MOTOR AUDIO / TTS ---")
+                        appendLine(getAudioDiagnostics())
+                        appendLine("Texto TTS pregunta: ${card.plainQuestionText}")
+                        appendLine("Texto TTS respuesta: ${card.plainAnswerText}")
+                        appendLine()
+                        appendLine("--- CAMPOS CRUDOS (note.flds) ---")
+                        appendLine(card.rawNoteFields.replace("\u001F", " | ").ifBlank { "(vacío)" })
+                        appendLine()
+                        appendLine("--- HTML PREGUNTA ---")
+                        appendLine(card.questionHtml.take(1500))
+                        appendLine()
+                        appendLine("--- HTML RESPUESTA ---")
+                        appendLine(card.answerHtml.take(1500))
+                    }
+
+                    AlertDialog(
+                        onDismissRequest = { showAuditDialog = false },
+                        title = { Text("🔍 Auditoría de Tarjeta", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 380.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                Text(
+                                    text = reportText,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 15.sp
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("AnkiDayReview Auditoría", reportText))
+                                Toast.makeText(context, "Reporte copiado al portapapeles", Toast.LENGTH_SHORT).show()
+                            }) {
+                                Text("📋 Copiar")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showAuditDialog = false }) {
+                                Text("Cerrar")
+                            }
+                        }
                     )
                 }
 
@@ -723,9 +869,14 @@ fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
 @Composable
 fun AnkiCardWebView(
     htmlContent: String,
-    baseUrl: String,
+    mediaDir: File,
+    onInlineSoundClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val currentSoundHandler by rememberUpdatedState(onInlineSoundClick)
+    val currentMediaDir by rememberUpdatedState(mediaDir)
+    val baseUrl = "https://anki.local/"
+
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -733,10 +884,60 @@ fun AnkiCardWebView(
                 settings.javaScriptEnabled = false
                 settings.allowFileAccess = true
                 settings.builtInZoomControls = false
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val url = request?.url?.toString().orEmpty()
+                        if (url.startsWith("playsound:", ignoreCase = true) ||
+                            url.startsWith("sound:", ignoreCase = true) ||
+                            url.startsWith("ankiplay:", ignoreCase = true) ||
+                            url.contains("play", ignoreCase = true)
+                        ) {
+                            currentSoundHandler()
+                            return true
+                        }
+                        return false
+                    }
+
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        val uri = request?.url ?: return null
+                        val isLocalHost = uri.host == "anki.local" || uri.host == "127.0.0.1" || uri.host == "localhost"
+                        val isFileScheme = uri.scheme == "file"
+                        if (!isLocalHost && !isFileScheme) return null
+
+                        val rawName = uri.lastPathSegment ?: return null
+                        val decodedName = try {
+                            URLDecoder.decode(rawName, "UTF-8")
+                        } catch (_: Exception) {
+                            rawName
+                        }
+                        val safeName = File(decodedName).name
+                        if (safeName.isEmpty()) return null
+
+                        val candidate = File(currentMediaDir, safeName)
+                        if (!candidate.exists() || !candidate.isFile) return null
+
+                        val mime = when (candidate.extension.lowercase()) {
+                            "jpg", "jpeg" -> "image/jpeg"
+                            "png" -> "image/png"
+                            "gif" -> "image/gif"
+                            "webp" -> "image/webp"
+                            "svg" -> "image/svg+xml"
+                            "mp3" -> "audio/mpeg"
+                            "ogg" -> "audio/ogg"
+                            "wav" -> "audio/wav"
+                            else -> "application/octet-stream"
+                        }
+                        return try {
+                            WebResourceResponse(mime, null, FileInputStream(candidate))
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
             }
         },
         update = { webView ->
-            val cacheKey = "$baseUrl|$htmlContent"
+            val cacheKey = "${mediaDir.absolutePath}|$htmlContent"
             if (webView.tag != cacheKey) {
                 webView.tag = cacheKey
                 webView.loadDataWithBaseURL(baseUrl, htmlContent, "text/html", "UTF-8", null)
