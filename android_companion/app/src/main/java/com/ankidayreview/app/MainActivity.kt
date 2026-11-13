@@ -1,16 +1,18 @@
 package com.ankidayreview.app
 
-import android.app.Activity
-import android.content.Intent
+import android.annotation.SuppressLint
 import android.database.sqlite.SQLiteDatabase
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -20,80 +22,199 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
-import java.io.FileOutputStream
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
+    private var tts: TextToSpeech? = null
+    private var ttsReady: Boolean = false
+    private var mediaPlayer: MediaPlayer? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        tts = TextToSpeech(this) { status ->
+            ttsReady = (status == TextToSpeech.SUCCESS)
+        }
+
         setContent {
-            MaterialTheme {
+            val darkTheme = isSystemInDarkTheme()
+            val colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
+            MaterialTheme(colorScheme = colorScheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    AnkiDayReviewApp()
+                    AnkiDayReviewApp(
+                        onPlayAudio = { audioFiles, mediaDir, fallbackText ->
+                            playCardAudio(audioFiles, mediaDir, fallbackText)
+                        }
+                    )
                 }
             }
         }
     }
+
+    private fun playCardAudio(audioFiles: List<String>, mediaDir: File?, fallbackText: String) {
+        stopCurrentAudio()
+        if (mediaDir != null && audioFiles.isNotEmpty()) {
+            val existingFiles = audioFiles.map { File(mediaDir, it) }.filter { it.exists() && it.isFile }
+            if (existingFiles.isNotEmpty()) {
+                playSequentialFiles(existingFiles, 0)
+                return
+            }
+        }
+        speakText(fallbackText)
+    }
+
+    private fun playSequentialFiles(files: List<File>, index: Int) {
+        if (index >= files.size) return
+        try {
+            val player = MediaPlayer().apply {
+                setDataSource(files[index].absolutePath)
+                setOnCompletionListener {
+                    it.release()
+                    if (mediaPlayer === it) {
+                        mediaPlayer = null
+                    }
+                    playSequentialFiles(files, index + 1)
+                }
+                setOnErrorListener { mp, _, _ ->
+                    mp.release()
+                    if (mediaPlayer === mp) {
+                        mediaPlayer = null
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            mediaPlayer = player
+        } catch (_: Exception) {
+            mediaPlayer?.release()
+            mediaPlayer = null
+        }
+    }
+
+    private fun stopCurrentAudio() {
+        try {
+            mediaPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        mediaPlayer?.release()
+        mediaPlayer = null
+        tts?.stop()
+    }
+
+    private fun speakText(text: String) {
+        if (!ttsReady || text.isBlank()) return
+        val hasJapanese = text.any { it in '\u3040'..'\u30FF' || it in '\u4E00'..'\u9FAF' }
+        val isAsciiEnglish = text.all { it.code < 128 }
+        val locale = when {
+            hasJapanese -> Locale.JAPANESE
+            isAsciiEnglish -> Locale.US
+            else -> Locale.forLanguageTag("es-ES")
+        }
+        tts?.language = locale
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "anki_day_review_tts")
+    }
+
+    override fun onDestroy() {
+        stopCurrentAudio()
+        tts?.shutdown()
+        super.onDestroy()
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AnkiDayReviewApp() {
+fun AnkiDayReviewApp(onPlayAudio: (List<String>, File?, String) -> Unit) {
     val context = LocalContext.current
+    val systemDark = isSystemInDarkTheme()
+
     var sessionManager by remember { mutableStateOf<ReviewSessionManager?>(null) }
+    var sessionRevision by remember { mutableIntStateOf(0) }
     var currentCardContent by remember { mutableStateOf<AnkiDroidContract.CardContent?>(null) }
     var isReviewing by remember { mutableStateOf(false) }
     var activeDb by remember { mutableStateOf<SQLiteDatabase?>(null) }
+    var mediaDir by remember { mutableStateOf<File?>(null) }
+    var decks by remember { mutableStateOf<List<AnkiDroidContract.DeckInfo>>(emptyList()) }
+    var deckNameMap by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
+    var selectedDeckId by remember { mutableStateOf<Long?>(null) }
+    var selectedOrder by remember { mutableStateOf("chronological") }
     var availableCount by remember { mutableStateOf<Int?>(null) }
+    var sourceSummary by remember { mutableStateOf<String?>(null) }
+    var isDarkCardMode by remember { mutableStateOf(systemDark) }
+    var deckMenuExpanded by remember { mutableStateOf(false) }
 
-    // Launcher para seleccionar la base de datos collection.anki2 usando SAF (Storage Access Framework)
+    fun reloadStudiedCards(db: SQLiteDatabase, deckId: Long?, order: String) {
+        val cutoffMs = AnkiDroidContract.calculateDayCutoffMs()
+        val cardIds = AnkiDroidContract.getStudiedCardsToday(db, cutoffMs, order = order, deckId = deckId)
+        availableCount = cardIds.size
+        if (cardIds.isNotEmpty()) {
+            val mgr = ReviewSessionManager(cardIds)
+            sessionManager = mgr
+            sessionRevision++
+            val firstCid = mgr.getCurrentCardId()
+            currentCardContent = if (firstCid != null) {
+                AnkiDroidContract.getCardContent(db, firstCid, deckNameMap)
+            } else null
+        } else {
+            sessionManager = null
+            currentCardContent = null
+            sessionRevision++
+        }
+    }
+
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
             try {
-                // Copiamos temporalmente el archivo a la caché local de solo lectura
-                val tempFile = File(context.cacheDir, "temp_collection_readonly.anki2")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                
-                // Abrir en modo estrictamente de SOLO LECTURA
+                activeDb?.close()
+                val extracted = AnkiDroidContract.extractCollectionFromUri(context, uri)
+                mediaDir = extracted.mediaDir
+                sourceSummary = extracted.sourceType
+
+                // Apertura estrictamente en SOLO LECTURA (SQLiteDatabase.OPEN_READONLY)
                 val db = SQLiteDatabase.openDatabase(
-                    tempFile.absolutePath,
+                    extracted.dbFile.absolutePath,
                     null,
                     SQLiteDatabase.OPEN_READONLY
                 )
                 activeDb = db
 
-                val cutoffMs = AnkiDroidContract.calculateDayCutoffMs()
-                val cardIds = AnkiDroidContract.getStudiedCardsToday(db, cutoffMs)
-                availableCount = cardIds.size
+                val loadedDecks = AnkiDroidContract.getDecks(db)
+                decks = loadedDecks
+                deckNameMap = loadedDecks.associate { it.id to it.name }
+                selectedDeckId = null
 
-                if (cardIds.isEmpty()) {
+                reloadStudiedCards(db, null, selectedOrder)
+
+                if ((availableCount ?: 0) == 0) {
                     Toast.makeText(
                         context,
-                        "No se han encontrado tarjetas estudiadas hoy en esta colección.",
+                        "No se encontraron tarjetas estudiadas hoy en esta colección.",
                         Toast.LENGTH_LONG
                     ).show()
-                } else {
-                    sessionManager = ReviewSessionManager(cardIds)
-                    val firstCid = sessionManager?.getCurrentCardId()
-                    if (firstCid != null) {
-                        currentCardContent = AnkiDroidContract.getCardContent(db, firstCid)
-                    }
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, "Error al abrir la colección: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    context,
+                    "Error al abrir la colección: ${e.message}",
+                    Toast.LENGTH_LONG
+                ).show()
             }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activeDb?.close()
         }
     }
 
@@ -103,37 +224,119 @@ fun AnkiDayReviewApp() {
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Encabezado
+        // Encabezado + distintivo de seguridad
         Text(
             text = "Anki Day Review",
-            fontSize = 24.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            text = "Repaso adicional seguro sin modificar FSRS ni SM-2",
-            fontSize = 12.sp,
-            color = Color.Gray,
-            modifier = Modifier.padding(bottom = 16.dp)
+            text = "Repaso adicional seguro (Modo Solo Lectura • 0 cambios FSRS/SM-2)",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 12.dp)
         )
 
         if (!isReviewing) {
-            // Pantalla de inicio
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "1. Selecciona tu colección de Anki / AnkiDroid",
+                        text = "1. Selecciona tu colección de AnkiDroid",
                         fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Admite respaldos .colpkg / .apkg o el archivo collection.anki2",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
                     Button(onClick = { filePickerLauncher.launch(arrayOf("*/*")) }) {
-                        Text("Cargar collection.anki2")
+                        Text("Cargar collection.anki2 / .colpkg")
+                    }
+
+                    if (sourceSummary != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Origen: $sourceSummary",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    if (activeDb != null && decks.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        val currentDeckLabel = selectedDeckId?.let { deckNameMap[it] } ?: "Todos los mazos"
+                        ExposedDropdownMenuBox(
+                            expanded = deckMenuExpanded,
+                            onExpandedChange = { deckMenuExpanded = !deckMenuExpanded }
+                        ) {
+                            OutlinedTextField(
+                                value = currentDeckLabel,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Filtrar por mazo") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = deckMenuExpanded) },
+                                modifier = Modifier
+                                    .menuAnchor()
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = deckMenuExpanded,
+                                onDismissRequest = { deckMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Todos los mazos") },
+                                    onClick = {
+                                        selectedDeckId = null
+                                        deckMenuExpanded = false
+                                        activeDb?.let { reloadStudiedCards(it, null, selectedOrder) }
+                                    }
+                                )
+                                decks.forEach { deck ->
+                                    DropdownMenuItem(
+                                        text = { Text(deck.name) },
+                                        onClick = {
+                                            selectedDeckId = deck.id
+                                            deckMenuExpanded = false
+                                            activeDb?.let { reloadStudiedCards(it, deck.id, selectedOrder) }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (activeDb != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "chronological" to "Orden",
+                                "reverse" to "Inverso",
+                                "random" to "Aleatorio"
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = selectedOrder == key,
+                                    onClick = {
+                                        selectedOrder = key
+                                        activeDb?.let { reloadStudiedCards(it, selectedDeckId, key) }
+                                    },
+                                    label = { Text(label, fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
 
                     if (availableCount != null) {
@@ -142,84 +345,93 @@ fun AnkiDayReviewApp() {
                             text = "Tarjetas estudiadas hoy: $availableCount",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (availableCount!! > 0) Color(0xFF059669) else Color.Red
+                            color = if ((availableCount ?: 0) > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.error
                         )
 
-                        if (availableCount!! > 0) {
+                        if ((availableCount ?: 0) > 0) {
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(
                                 onClick = { isReviewing = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Repasar tarjetas de hoy", fontWeight = FontWeight.Bold)
+                                Text("Repasar tarjetas de hoy", fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         }
                     }
                 }
             }
         } else {
-            // Pantalla activa de repaso
+            // Leer sessionRevision asegura recomposición inmediata tras cada transición del SessionManager
+            val rev = sessionRevision
             val manager = sessionManager
-            if (manager != null) {
-                Text(
-                    text = "Progreso: ${manager.progressText}",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = currentCardContent?.question ?: "Cargando pregunta...",
-                            fontSize = 20.sp,
-                            textAlign = TextAlign.Center,
-                            fontWeight = FontWeight.Medium
-                        )
-
-                        if (manager.isAnswerRevealed) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 20.dp),
-                                color = Color(0xFF93C5FD)
-                            )
-                            Text(
-                                text = currentCardContent?.answer ?: "Cargando respuesta...",
-                                fontSize = 18.sp,
-                                textAlign = TextAlign.Center,
-                                color = Color(0xFF1E40AF)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Controles de navegación y revelación (SIN BOTONES AGAIN/HARD/GOOD/EASY)
+            val card = currentCardContent
+            if (manager != null && card != null && rev >= 0) {
+                val isRevealed = manager.isAnswerRevealed
+                // Barra superior de progreso + tema + Audio/TTS
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
+                    Text(
+                        text = "${manager.progressText} • ${card.deckName}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { isDarkCardMode = !isDarkCardMode }) {
+                        Text(if (isDarkCardMode) "☀️ Claro" else "🌙 Oscuro", fontSize = 12.sp)
+                    }
+                    TextButton(onClick = {
+                        val audioList = if (isRevealed) card.answerAudioFiles else card.questionAudioFiles
+                        val txt = if (isRevealed) card.plainAnswerText else card.plainQuestionText
+                        onPlayAudio(audioList, mediaDir, txt)
+                    }) {
+                        Text("🔊 Audio", fontSize = 12.sp)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                ) {
+                    val bodyHtml = if (isRevealed) card.answerHtml else card.questionHtml
+                    val fullHtml = buildCardHtmlDocument(
+                        bodyHtml = bodyHtml,
+                        customCss = card.css,
+                        darkMode = isDarkCardMode
+                    )
+                    val baseUrl = mediaDir?.let { "file://${it.absolutePath}/" } ?: "about:blank"
+
+                    AnkiCardWebView(
+                        htmlContent = fullHtml,
+                        baseUrl = baseUrl,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Controles de navegación SIN botones de calificación oficial
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
                         onClick = {
                             if (manager.previousCard()) {
                                 val cid = manager.getCurrentCardId()
                                 if (cid != null && activeDb != null) {
-                                    currentCardContent = AnkiDroidContract.getCardContent(activeDb!!, cid)
+                                    currentCardContent = AnkiDroidContract.getCardContent(activeDb!!, cid, deckNameMap)
                                 }
+                                sessionRevision++
                             }
                         },
                         enabled = manager.hasPrevious
@@ -227,12 +439,16 @@ fun AnkiDayReviewApp() {
                         Text("◀")
                     }
 
-                    if (!manager.isAnswerRevealed) {
+                    if (!isRevealed) {
                         Button(
-                            onClick = { manager.revealAnswer() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                            onClick = {
+                                manager.revealAnswer()
+                                sessionRevision++
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text("Mostrar respuesta")
+                            Text("Mostrar respuesta", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Button(
@@ -240,27 +456,112 @@ fun AnkiDayReviewApp() {
                                 if (manager.nextCard()) {
                                     val cid = manager.getCurrentCardId()
                                     if (cid != null && activeDb != null) {
-                                        currentCardContent = AnkiDroidContract.getCardContent(activeDb!!, cid)
+                                        currentCardContent = AnkiDroidContract.getCardContent(activeDb!!, cid, deckNameMap)
                                     }
+                                    sessionRevision++
                                 } else {
-                                    // Fin del repaso
                                     isReviewing = false
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text(if (manager.hasNext) "Siguiente tarjeta ▶" else "Finalizar repaso")
+                            Text(
+                                text = if (manager.hasNext) "Siguiente ▶" else "Terminar",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
-                    Button(
-                        onClick = { isReviewing = false },
-                        colors = ButtonDefaults.outlinedButtonColors()
-                    ) {
+                    TextButton(onClick = { isReviewing = false }) {
                         Text("Salir")
                     }
                 }
             }
         }
     }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun AnkiCardWebView(
+    htmlContent: String,
+    baseUrl: String,
+    modifier: Modifier = Modifier
+) {
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            WebView(ctx).apply {
+                settings.javaScriptEnabled = false
+                settings.allowFileAccess = true
+                settings.builtInZoomControls = false
+            }
+        },
+        update = { webView ->
+            val cacheKey = "$baseUrl|$htmlContent"
+            if (webView.tag != cacheKey) {
+                webView.tag = cacheKey
+                webView.loadDataWithBaseURL(baseUrl, htmlContent, "text/html", "UTF-8", null)
+            }
+        }
+    )
+}
+
+fun buildCardHtmlDocument(
+    bodyHtml: String,
+    customCss: String,
+    darkMode: Boolean
+): String {
+    val nightCls = if (darkMode) "nightMode" else ""
+    val bg = if (darkMode) "#1F2937" else "#FFFFFF"
+    val fg = if (darkMode) "#F3F4F6" else "#111827"
+    return """
+        <!DOCTYPE html>
+        <html class="$nightCls">
+        <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <style>
+                body {
+                    background-color: $bg;
+                    color: $fg;
+                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                    font-size: 20px;
+                    line-height: 1.5;
+                    margin: 0;
+                    padding: 20px;
+                    text-align: center;
+                }
+                img {
+                    max-width: 100% !important;
+                    height: auto !important;
+                    border-radius: 10px;
+                }
+                hr#answer {
+                    border: none;
+                    border-top: 1px dashed #6B7280;
+                    margin: 20px auto;
+                    width: 85%;
+                }
+                .cloze-blank {
+                    color: #60A5FA;
+                    font-weight: bold;
+                }
+                .cloze-revealed {
+                    color: #34D399;
+                    font-weight: bold;
+                    text-decoration: underline;
+                }
+                $customCss
+            </style>
+        </head>
+        <body class="$nightCls">
+            <div id="qa" class="card card1">
+                $bodyHtml
+            </div>
+        </body>
+        </html>
+    """.trimIndent()
 }

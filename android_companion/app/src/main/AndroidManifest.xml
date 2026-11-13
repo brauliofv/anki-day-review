@@ -1,21 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.ankidayreview.app">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Permiso oficial para interactuar con AnkiDroid API cuando está disponible -->
-    <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
-    
-    <!-- Permiso de almacenamiento para Android 10 y anteriores (en Android 11+ se utiliza SAF) -->
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+    <!-- Permiso de almacenamiento para Android 10 y anteriores (en Android 11+ se utiliza SAF en modo solo lectura) -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+
+    <!-- Declaración de visibilidad de servicio TTS para Android 11+ -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="Anki Day Review"
+        android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Material3.DayNight.NoActionBar">
+        android:theme="@style/Theme.AnkiDayReview">
 
         <activity
             android:name=".MainActivity"

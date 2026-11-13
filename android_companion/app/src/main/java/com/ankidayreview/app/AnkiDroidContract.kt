@@ -1,18 +1,51 @@
 package com.ankidayreview.app
 
+import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.Calendar
+import java.util.zip.ZipInputStream
 
 /**
  * Contrato de datos y lógica de consulta de solo lectura para Android.
  * Replica fielmente las reglas de Anki:
  * - Rollover hour (por defecto 04:00 AM)
  * - revlog.id >= inicio_del_dia_ms
- * - SELECT DISTINCT cid
- * - Cero escrituras
+ * - Deduplicación estricta por cid
+ * - Soporte de archivos collection.anki2, collection.anki21 y paquetes .colpkg
+ * - Cero escrituras en la base de datos
  */
 object AnkiDroidContract {
+
+    data class DeckInfo(
+        val id: Long,
+        val name: String
+    )
+
+    data class CardContent(
+        val id: Long,
+        val questionHtml: String,
+        val answerHtml: String,
+        val css: String = "",
+        val plainQuestionText: String = "",
+        val plainAnswerText: String = "",
+        val questionAudioFiles: List<String> = emptyList(),
+        val answerAudioFiles: List<String> = emptyList(),
+        val deckName: String = "Colección Anki",
+        val isCloze: Boolean = false,
+        val clozeOrdinal: Int = 1
+    )
+
+    data class ExtractedCollection(
+        val dbFile: File,
+        val mediaDir: File,
+        val sourceType: String
+    )
 
     /**
      * Calcula la marca de tiempo de inicio del día de estudio en milisegundos.
@@ -28,64 +61,338 @@ object AnkiDroidContract {
 
         val cutoffToday = calendar.timeInMillis
         return if (nowMs < cutoffToday) {
-            cutoffToday - (24 * 60 * 60 * 1000L) // Ayer a las 4 AM
+            cutoffToday - (24 * 60 * 60 * 1000L)
         } else {
-            cutoffToday // Hoy a las 4 AM
+            cutoffToday
         }
     }
 
     /**
-     * Recupera los IDs de las tarjetas estudiadas hoy desde una base de datos SQLite en modo solo lectura.
+     * Extrae de forma segura un archivo seleccionado mediante SAF (ya sea SQLite directo
+     * collection.anki2/anki21 o un respaldo .colpkg/.apkg en ZIP) a una caché privada
+     * para abrirlo en modo estrictamente de solo lectura.
      */
-    fun getStudiedCardsToday(db: SQLiteDatabase, startDayMs: Long): List<Long> {
-        val cardIds = mutableListOf<Long>()
-        val query = """
-            SELECT DISTINCT cid 
-            FROM revlog 
-            WHERE id >= ? 
-            ORDER BY id ASC
-        """.trimIndent()
+    fun extractCollectionFromUri(context: Context, uri: Uri): ExtractedCollection {
+        val workDir = File(context.cacheDir, "anki_collection_readonly")
+        if (workDir.exists()) {
+            workDir.deleteRecursively()
+        }
+        workDir.mkdirs()
 
-        val cursor: Cursor = db.rawQuery(query, arrayOf(startDayMs.toString()))
-        cursor.use {
-            val cidColIndex = it.getColumnIndex("cid")
-            while (it.moveToNext()) {
-                cardIds.add(it.getLong(cidColIndex))
+        val mediaDir = File(workDir, "media_files")
+        mediaDir.mkdirs()
+
+        val rawCopy = File(workDir, "selected_input.bin")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(rawCopy).use { output ->
+                input.copyTo(output)
+            }
+        } ?: throw IllegalStateException("No se pudo leer el archivo seleccionado.")
+
+        // Detectar cabecera ZIP ('PK\x03\x04') para respaldos .colpkg / .apkg
+        val header = ByteArray(4)
+        val bytesRead = FileInputStream(rawCopy).use { fis -> fis.read(header) }
+        val isZip = bytesRead >= 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
+
+        if (!isZip) {
+            return ExtractedCollection(rawCopy, mediaDir, "SQLite directo (collection.anki2)")
+        }
+
+        var dbAnki21: File? = null
+        var dbAnki2: File? = null
+        var hasV3Zstd = false
+        val mediaJsonFile = File(workDir, "media_map.json")
+        val numberedMediaDir = File(workDir, "numbered_media")
+        numberedMediaDir.mkdirs()
+
+        ZipInputStream(FileInputStream(rawCopy)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val entryName = entry.name
+                if (!entry.isDirectory) {
+                    when {
+                        entryName == "collection.anki21b" -> {
+                            hasV3Zstd = true
+                        }
+                        entryName == "collection.anki21" -> {
+                            val out = File(workDir, "collection.anki21")
+                            FileOutputStream(out).use { zis.copyTo(it) }
+                            dbAnki21 = out
+                        }
+                        entryName == "collection.anki2" -> {
+                            val out = File(workDir, "collection.anki2")
+                            FileOutputStream(out).use { zis.copyTo(it) }
+                            dbAnki2 = out
+                        }
+                        entryName == "media" -> {
+                            FileOutputStream(mediaJsonFile).use { zis.copyTo(it) }
+                        }
+                        entryName.isNotEmpty() && entryName.all { it.isDigit() } -> {
+                            val out = File(numberedMediaDir, entryName)
+                            FileOutputStream(out).use { zis.copyTo(it) }
+                        }
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
             }
         }
-        return cardIds
+
+        // Mapear archivos multimedia numerados a su nombre real usando el JSON 'media'
+        if (mediaJsonFile.exists()) {
+            try {
+                val jsonText = mediaJsonFile.readText()
+                if (jsonText.trim().startsWith("{")) {
+                    val map = JSONObject(jsonText)
+                    val keys = map.keys()
+                    while (keys.hasNext()) {
+                        val idx = keys.next()
+                        val rawName = map.optString(idx, "")
+                        val safeName = File(rawName).name
+                        val numbered = File(numberedMediaDir, idx)
+                        if (safeName.isNotEmpty() && numbered.exists()) {
+                            numbered.renameTo(File(mediaDir, safeName))
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Ignorar si el mapa de medios tiene formato binario v3
+            }
+        }
+        numberedMediaDir.deleteRecursively()
+
+        val selectedDb = dbAnki21 ?: dbAnki2
+        if (selectedDb != null) {
+            return ExtractedCollection(selectedDb, mediaDir, "Paquete .colpkg / .apkg")
+        }
+
+        if (hasV3Zstd) {
+            throw IllegalStateException(
+                "El respaldo .colpkg usa compresión binaria v3 (collection.anki21b). " +
+                    "En AnkiDroid selecciona el archivo 'collection.anki2' o exporta como copia heredada (.colpkg)."
+            )
+        }
+
+        throw IllegalStateException("No se encontró collection.anki2 dentro del archivo seleccionado.")
     }
 
-    data class CardContent(
-        val id: Long,
-        val question: String,
-        val answer: String,
-        val deckName: String = "Colección Anki"
-    )
+    /**
+     * Lista los mazos disponibles en la colección (compatible con esquema clásico y moderno).
+     */
+    fun getDecks(db: SQLiteDatabase): List<DeckInfo> {
+        val result = mutableListOf<DeckInfo>()
+        // 1. Esquema moderno (tabla decks separada)
+        try {
+            db.rawQuery("SELECT id, name FROM decks ORDER BY name ASC", null).use { c ->
+                val idIdx = c.getColumnIndex("id")
+                val nameIdx = c.getColumnIndex("name")
+                while (c.moveToNext()) {
+                    val name = c.getString(nameIdx).replace("\u001F", "::")
+                    result.add(DeckInfo(c.getLong(idIdx), name))
+                }
+            }
+            if (result.isNotEmpty()) return result
+        } catch (_: Exception) {
+            // Intentar esquema clásico JSON en tabla col
+        }
+
+        // 2. Esquema clásico (JSON en col.decks)
+        try {
+            db.rawQuery("SELECT decks FROM col LIMIT 1", null).use { c ->
+                if (c.moveToFirst()) {
+                    val json = JSONObject(c.getString(0))
+                    val keys = json.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val obj = json.optJSONObject(key)
+                        val name = obj?.optString("name", "") ?: ""
+                        val did = key.toLongOrNull()
+                        if (did != null && name.isNotEmpty()) {
+                            result.add(DeckInfo(did, name))
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return result.sortedBy { it.name.lowercase() }
+    }
+
+    /**
+     * Recupera los IDs únicos de tarjetas estudiadas hoy desde revlog en modo solo lectura.
+     */
+    fun getStudiedCardsToday(
+        db: SQLiteDatabase,
+        startDayMs: Long,
+        order: String = "chronological",
+        deckId: Long? = null
+    ): List<Long> {
+        val cardIds = mutableListOf<Long>()
+        val direction = if (order == "reverse") "DESC" else "ASC"
+
+        val cursor: Cursor = if (deckId != null) {
+            val query = """
+                SELECT r.cid
+                FROM revlog r
+                JOIN cards c ON r.cid = c.id
+                WHERE r.id >= ? AND c.did = ?
+                GROUP BY r.cid
+                ORDER BY MIN(r.id) $direction
+            """.trimIndent()
+            db.rawQuery(query, arrayOf(startDayMs.toString(), deckId.toString()))
+        } else {
+            val query = """
+                SELECT cid
+                FROM revlog
+                WHERE id >= ?
+                GROUP BY cid
+                ORDER BY MIN(id) $direction
+            """.trimIndent()
+            db.rawQuery(query, arrayOf(startDayMs.toString()))
+        }
+
+        cursor.use {
+            while (it.moveToNext()) {
+                cardIds.add(it.getLong(0))
+            }
+        }
+
+        return if (order == "random") cardIds.shuffled() else cardIds
+    }
+
+    /**
+     * Extrae los nombres de archivo de etiquetas [sound:archivo.mp3].
+     */
+    fun extractSoundFiles(text: String): List<String> {
+        val regex = Regex("""\[sound:([^\]]+)]""")
+        return regex.findAll(text)
+            .map { File(it.groupValues[1].trim()).name }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+    }
+
+    /**
+     * Procesa texto con sintaxis Cloze {{c1::oculto::pista}}.
+     */
+    fun renderClozeText(text: String, clozeOrdinal: Int = 1, reveal: Boolean = false): String {
+        val regex = Regex("""\{\{c(\d+)::(.*?)(?:::([^}]*))?\}\}""")
+        return regex.replace(text) { match ->
+            val cNum = match.groupValues[1].toIntOrNull() ?: 1
+            val hidden = match.groupValues[2]
+            val hint = match.groupValues[3]
+            if (cNum == clozeOrdinal) {
+                if (!reveal) {
+                    val label = if (hint.isNotBlank()) hint else "..."
+                    "<span class=\"cloze-blank\">[$label]</span>"
+                } else {
+                    "<span class=\"cloze-revealed\">$hidden</span>"
+                }
+            } else {
+                hidden
+            }
+        }
+    }
+
+    /**
+     * Limpia etiquetas [sound:...] y HTML para lectura en voz alta (TTS).
+     */
+    fun toPlainSpeechText(html: String): String {
+        return html
+            .replace(Regex("""\[sound:.*?]"""), " ")
+            .replace(Regex("""<style\b[^>]*>.*?</style>""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""<[^>]*>"""), " ")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
 
     /**
      * Recupera el contenido de la tarjeta uniendo cards y notes en modo solo lectura.
      */
-    fun getCardContent(db: SQLiteDatabase, cardId: Long): CardContent? {
+    fun getCardContent(db: SQLiteDatabase, cardId: Long, deckNameMap: Map<Long, String> = emptyMap()): CardContent? {
         val query = """
-            SELECT c.id, n.flds, n.mid, c.ord
+            SELECT c.id, c.did, c.ord, n.flds, n.mid
             FROM cards c
             JOIN notes n ON c.nid = n.id
             WHERE c.id = ?
         """.trimIndent()
 
         var content: CardContent? = null
-        val cursor: Cursor = db.rawQuery(query, arrayOf(cardId.toString()))
-        cursor.use {
-            if (it.moveToFirst()) {
-                val flds = it.getString(it.getColumnIndexOrThrow("flds"))
-                // Los campos de Anki se separan mediante el delimitador 0x1f
+        db.rawQuery(query, arrayOf(cardId.toString())).use { c ->
+            if (c.moveToFirst()) {
+                val did = c.getLong(c.getColumnIndexOrThrow("did"))
+                val ord = c.getInt(c.getColumnIndexOrThrow("ord"))
+                val mid = c.getLong(c.getColumnIndexOrThrow("mid"))
+                val flds = c.getString(c.getColumnIndexOrThrow("flds"))
                 val fields = flds.split("\u001F")
-                val question = if (fields.isNotEmpty()) fields[0] else "Pregunta"
-                val answer = if (fields.size > 1) fields[1] else "(Sin respuesta adicional)"
-                content = CardContent(cardId, question, answer)
+
+                val rawFront = fields.getOrNull(0)?.trim().orEmpty().ifEmpty { "Pregunta" }
+                val rawRest = if (fields.size > 1) {
+                    fields.drop(1).filter { it.isNotBlank() }.joinToString("<br><br>")
+                } else {
+                    ""
+                }
+
+                val isCloze = rawFront.contains(Regex("""\{\{c\d+::"""))
+                val clozeOrd = ord + 1
+
+                val frontRendered = if (isCloze) {
+                    renderClozeText(rawFront, clozeOrd, reveal = false)
+                } else {
+                    rawFront
+                }
+
+                val backRendered = if (isCloze) {
+                    val revealed = renderClozeText(rawFront, clozeOrd, reveal = true)
+                    if (rawRest.isNotBlank()) "$revealed<hr id='answer'>$rawRest" else revealed
+                } else {
+                    if (rawRest.isNotBlank()) "$frontRendered<hr id='answer'>$rawRest" else frontRendered
+                }
+
+                val cleanFront = frontRendered.replace(Regex("""\[sound:.*?]"""), "")
+                val cleanBack = backRendered.replace(Regex("""\[sound:.*?]"""), "")
+                val css = getModelCss(db, mid)
+                val deckName = deckNameMap[did] ?: "Colección Anki"
+
+                val qAudio = extractSoundFiles(rawFront)
+                val aAudio = extractSoundFiles(if (rawRest.isNotBlank()) rawRest else rawFront)
+
+                content = CardContent(
+                    id = cardId,
+                    questionHtml = cleanFront,
+                    answerHtml = cleanBack,
+                    css = css,
+                    plainQuestionText = toPlainSpeechText(rawFront),
+                    plainAnswerText = toPlainSpeechText(if (rawRest.isNotBlank()) rawRest else rawFront),
+                    questionAudioFiles = qAudio,
+                    answerAudioFiles = aAudio,
+                    deckName = deckName,
+                    isCloze = isCloze,
+                    clozeOrdinal = clozeOrd
+                )
             }
         }
         return content
+    }
+
+    private fun getModelCss(db: SQLiteDatabase, modelId: Long): String {
+        try {
+            db.rawQuery("SELECT models FROM col LIMIT 1", null).use { c ->
+                if (c.moveToFirst()) {
+                    val modelsJson = JSONObject(c.getString(0))
+                    val modelObj = modelsJson.optJSONObject(modelId.toString())
+                    if (modelObj != null) {
+                        return modelObj.optString("css", "")
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return ""
     }
 }

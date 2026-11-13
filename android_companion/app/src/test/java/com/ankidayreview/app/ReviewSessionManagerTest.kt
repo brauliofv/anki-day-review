@@ -1,0 +1,73 @@
+package com.ankidayreview.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+
+class ReviewSessionManagerTest {
+
+    @Test
+    fun emptySessionReportsZeroProgress() {
+        val manager = ReviewSessionManager(emptyList())
+        assertTrue(manager.isEmpty)
+        assertEquals("0 de 0", manager.progressText)
+        assertNull(manager.getCurrentCardId())
+        assertFalse(manager.hasNext)
+        assertFalse(manager.hasPrevious)
+    }
+
+    @Test
+    fun navigationResetsRevealState() {
+        val manager = ReviewSessionManager(listOf(101L, 102L, 103L))
+        assertEquals("1 de 3", manager.progressText)
+        assertEquals(101L, manager.getCurrentCardId())
+
+        manager.revealAnswer()
+        assertTrue(manager.isAnswerRevealed)
+
+        assertTrue(manager.nextCard())
+        assertFalse(manager.isAnswerRevealed)
+        assertEquals(102L, manager.getCurrentCardId())
+        assertEquals("2 de 3", manager.progressText)
+
+        assertTrue(manager.previousCard())
+        assertEquals(101L, manager.getCurrentCardId())
+    }
+
+    @Test
+    fun calculateDayCutoffRespects4amRollover() {
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 10, 2, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val cutoffBefore4am = AnkiDroidContract.calculateDayCutoffMs(cal.timeInMillis, rolloverHour = 4)
+
+        val expected = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 9, 4, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        assertEquals(expected, cutoffBefore4am)
+    }
+
+    @Test
+    fun renderClozeTextHidesAndRevealsCorrectOrdinal() {
+        val raw = "La capital es {{c1::Madrid::ciudad}}."
+        val front = AnkiDroidContract.renderClozeText(raw, clozeOrdinal = 1, reveal = false)
+        assertTrue(front.contains("[ciudad]"))
+        assertFalse(front.contains("Madrid"))
+
+        val back = AnkiDroidContract.renderClozeText(raw, clozeOrdinal = 1, reveal = true)
+        assertTrue(back.contains("Madrid"))
+    }
+
+    @Test
+    fun extractSoundFilesParsesAndDeduplicatesAudioTags() {
+        val html = "<div>patient [sound:patient_us.mp3]</div> [sound:patient_us.mp3] [sound:example.ogg]"
+        val files = AnkiDroidContract.extractSoundFiles(html)
+        assertEquals(listOf("patient_us.mp3", "example.ogg"), files)
+    }
+}

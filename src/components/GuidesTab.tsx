@@ -173,15 +173,15 @@ export const GuidesTab: React.FC = () => {
 
           <div className="border border-slate-200 rounded-lg p-3 bg-slate-50">
             <span className="font-bold text-slate-800 block mb-1">
-              3. Subir la etiqueta de versión (GitHub Actions creará el .ankiaddon automáticamente):
+              3. Subir la etiqueta de versión (GitHub Actions creará el .ankiaddon y el .apk automáticamente):
             </span>
             <div className="bg-slate-900 text-slate-100 p-2.5 rounded font-mono text-[11px] flex items-center justify-between">
-              <code>git push origin v1.0.0</code>
+              <code>git tag -a v1.1.0 -m &quot;Desktop + Android APK&quot; &amp;&amp; git push origin v1.1.0</code>
               <button
-                onClick={() => handleCopy('git push origin v1.0.0')}
+                onClick={() => handleCopy('git tag -a v1.1.0 -m "Desktop + Android APK" && git push origin v1.1.0')}
                 className="text-slate-400 hover:text-white"
               >
-                {copiedCmd === 'git push origin v1.0.0' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedCmd?.includes('v1.1.0') ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
               </button>
             </div>
           </div>
@@ -194,35 +194,35 @@ export const GuidesTab: React.FC = () => {
           </div>
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              Instalación y Uso en AnkiDroid (Android)
+              Instalación y Uso en AnkiDroid (Android APK)
             </h3>
             <p className="text-xs text-slate-500">
-              Uso de la aplicación companion independiente
+              Descarga directa desde GitHub Releases / Actions o compilación local con Gradle
             </p>
           </div>
         </div>
 
         <div className="text-xs text-slate-600 space-y-3 leading-relaxed">
           <p>
-            1. <strong>Compilación de la app Android</strong>: Desde la carpeta <code>android_companion</code>, ejecuta:
+            1. <strong>Descarga desde GitHub (Recomendado)</strong>: Al subir cambios a <code>main</code> o publicar una etiqueta <code>v*</code>, GitHub Actions compila automáticamente <strong><code>AnkiDayReview-android.apk</code></strong> en <strong>Releases</strong> (o en <strong>Actions → Artifacts</strong>).
+          </p>
+          <p>
+            2. <strong>Compilación local opcional</strong>: Desde la carpeta <code>android_companion</code>, ejecuta:
           </p>
           <div className="bg-slate-900 text-slate-100 p-2.5 rounded font-mono text-[11px] flex items-center justify-between">
-            <code>./gradlew assembleDebug</code>
+            <code>gradle testDebugUnitTest assembleDebug</code>
             <button
-              onClick={() => handleCopy('./gradlew assembleDebug')}
+              onClick={() => handleCopy('gradle testDebugUnitTest assembleDebug')}
               className="text-slate-400 hover:text-white"
             >
-              {copiedCmd === './gradlew assembleDebug' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedCmd === 'gradle testDebugUnitTest assembleDebug' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
           </div>
           <p>
-            2. Instala el APK generado en tu teléfono mediante <code>adb install android_companion/app/build/outputs/apk/debug/app-debug.apk</code>.
+            3. Instala el archivo <code>.apk</code> en tu teléfono Android (tocándolo desde Descargas o mediante <code>adb install</code>).
           </p>
           <p>
-            3. En AnkiDroid, ve a <strong>Ajustes → Avanzado → Copia de seguridad</strong> para exportar tu colección.
-          </p>
-          <p>
-            4. Abre <strong>Anki Day Review</strong> en Android y selecciona el archivo <code>collection.anki2</code>. Se abrirá en modo de solo lectura estricto para repasar sin alterar la programación.
+            4. En AnkiDroid, crea una copia de seguridad (<code>.colpkg</code>) o selecciona <code>collection.anki2</code> desde <strong>Anki Day Review</strong>. Se abrirá en modo de solo lectura estricto para repasar sin alterar la programación.
           </p>
         </div>
       </div>

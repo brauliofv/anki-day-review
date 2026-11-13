@@ -9,6 +9,8 @@ import manifestJsonContent from '../../anki_day_review/manifest.json?raw';
 import configJsonContent from '../../anki_day_review/config.json?raw';
 import configMdContent from '../../anki_day_review/config.md?raw';
 import mainActivityContent from '../../android_companion/app/src/main/java/com/ankidayreview/app/MainActivity.kt?raw';
+import ankiDroidContractContent from '../../android_companion/app/src/main/java/com/ankidayreview/app/AnkiDroidContract.kt?raw';
+import ciWorkflowContent from '../../.github/workflows/ci.yml?raw';
 import testAnkiDayReviewContent from '../../tests/test_anki_day_review.py?raw';
 
 interface FileEntry {
@@ -55,9 +57,19 @@ export const PackageDownloaderTab: React.FC = () => {
       content: configMdContent,
     },
     {
-      path: 'android_companion/app/src/main/java/com/ankidayreview/app/MainActivity.kt',
+      path: 'android_companion/app/.../MainActivity.kt',
       category: 'android',
       content: mainActivityContent,
+    },
+    {
+      path: 'android_companion/app/.../AnkiDroidContract.kt',
+      category: 'android',
+      content: ankiDroidContractContent,
+    },
+    {
+      path: '.github/workflows/ci.yml',
+      category: 'docs',
+      content: ciWorkflowContent,
     },
     {
       path: 'tests/test_anki_day_review.py',
@@ -179,7 +191,7 @@ Opción 2: O descomprime esta carpeta en ~/.local/share/Anki2/addons21/anki_day_
               <strong>Para código numérico (AnkiWeb):</strong> Puedes subir este <code>.ankiaddon</code> a <a href="https://ankiweb.net/shared/addons/" target="_blank" rel="noreferrer" className="text-blue-600 underline font-semibold">ankiweb.net/shared/addons</a>. AnkiWeb te dará un código (ej. <code>123456789</code>) que cualquier usuario podrá escribir en «Descargar complementos».
             </li>
             <li>
-              <strong>En AnkiDroid:</strong> No existe tienda de complementos en la app Android. Se instala como una app estándar descargando el <strong>.apk</strong> de la carpeta <code>android_companion</code> y tocándolo para instalar con 1 toque.
+              <strong>En AnkiDroid:</strong> No existe tienda de complementos en la app Android. Se instala como una app estándar descargando <strong><code>AnkiDayReview-android.apk</code></strong> desde <strong>GitHub Releases</strong> (o <strong>Actions → Artifacts</strong>) y tocándolo para instalar con 1 toque.
             </li>
           </ul>
         </div>

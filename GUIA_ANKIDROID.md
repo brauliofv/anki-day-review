@@ -49,22 +49,23 @@ La aplicación `android_companion` opera según el siguiente flujo de seguridad 
 
 ---
 
-## 3. Instrucciones de Compilación de la Aplicación Android
+## 3. Cómo Obtener e Instalar el APK (GitHub o Compilación Local)
 
-Si deseas compilar el APK de prueba en tu máquina:
+### Opción A: Descargar el APK directamente desde GitHub (Recomendado, sin Android Studio)
+1. Cada actualización subida a GitHub ejecuta **`.github/workflows/ci.yml`**, que compila **`AnkiDayReview-android.apk`**.
+2. Entra en tu repositorio de GitHub:
+   - Pestaña **Releases** (al publicar una etiqueta `v*`), o
+   - Pestaña **Actions** → última ejecución → sección **Artifacts** (`anki_day_review-android-apk`).
+3. Descarga el archivo `.apk` en tu teléfono Android, tócalo para abrirlo y confirma **Instalar**.
 
-### Requisitos:
-- Android Studio Iguana / Jellyfish o superior.
-- JDK 17 configurado.
-- Android SDK con API 34.
-
-### Comandos de terminal:
+### Opción B: Compilación local desde terminal
+Requisitos: JDK 17, Android SDK (API 34) y Gradle 8.5 (o Android Studio Iguana+).
 ```bash
 # Acceder a la carpeta del proyecto Android
 cd android_companion
 
-# Compilar el paquete instalable (APK debug)
-./gradlew assembleDebug
+# Ejecutar pruebas unitarias y compilar el APK
+gradle testDebugUnitTest assembleDebug
 ```
 
 El archivo APK generado se ubicará en:
@@ -79,10 +80,10 @@ adb install android_companion/app/build/outputs/apk/debug/app-debug.apk
 
 ---
 
-## 4. Cómo Exportar tu Colección desde AnkiDroid para el Repaso
+## 4. Cómo Usar tu Colección de AnkiDroid
 
-Para disponer del archivo `collection.anki2` en tu móvil:
-1. En AnkiDroid, pulsa en el menú lateral (icono de tres líneas) → **Ajustes** → **Avanzado**.
-2. Pulsa en **"Crear copia de seguridad"** o exporta tu colección a la memoria del teléfono.
-3. Abre **Anki Day Review** en tu Android, pulsa "Cargar collection.anki2" y selecciona dicha copia.
-4. Podrás repasar todas las tarjetas de hoy tantas veces como desees sin alterar en nada tu sesión de AnkiDroid.
+1. En **AnkiDroid**, pulsa el menú lateral → **Crear copia de seguridad** (genera un archivo `.colpkg`) o exporta/copia `collection.anki2`.
+2. Abre **Anki Day Review** en tu Android y pulsa **«Cargar collection.anki2 / .colpkg»**.
+3. Selecciona el archivo: la app lo copia a una caché privada en modo `SQLiteDatabase.OPEN_READONLY` (0 escrituras posibles).
+4. Opcionalmente filtra por mazo o elige el orden y pulsa **«Repasar tarjetas de hoy»**.
+

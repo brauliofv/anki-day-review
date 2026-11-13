@@ -45,7 +45,7 @@ En AnkiDroid la situación es diferente a la del escritorio por la arquitectura 
 - **AnkiDroid no tiene pestaña de "Complementos de AnkiWeb"**: AnkiDroid no ejecuta Python ni el framework Qt, por lo que los complementos de escritorio no son compatibles.
 - **¿Cómo se instala en Android sin terminal?**  
   De la misma manera que instalas cualquier aplicación en tu teléfono:
-  1. Descargas el archivo **`AnkiDayReview.apk`** directamente en el móvil (desde el navegador o desde la página de Releases de tu GitHub).
+  1. Descargas el archivo **`AnkiDayReview-android.apk`** directamente en el móvil (desde GitHub **Releases** o **Actions → Artifacts**).
   2. En las notificaciones o en la carpeta Descargas de tu teléfono, tocas el archivo `.apk`.
   3. Si es la primera vez, Android te pedirá confirmar *"Permitir instalar aplicaciones de esta fuente"*.
   4. Tocas **«Instalar»**.
@@ -109,19 +109,24 @@ git push -u origin main
 
 ---
 
-## 4. Crear Versiones y Generar Paquetes Automáticos (GitHub Actions)
+## 4. Crear Versiones y Generar `.ankiaddon` y `.apk` Automáticos (GitHub Actions)
 
-El proyecto incluye el archivo **`.github/workflows/ci.yml`**. Cada vez que crees una etiqueta de versión (*tag*), GitHub ejecutará automáticamente las pruebas y creará un Release con el paquete instalable `.ankiaddon`:
+El proyecto incluye el archivo **`.github/workflows/ci.yml`**. Cada vez que subes cambios a `main` o creas una etiqueta de versión (*tag*), GitHub compila automáticamente ambos paquetes:
 
+### Opción A: Crear un Release público con etiqueta (`v*`)
 ```bash
-# 1. Crear una etiqueta de versión v1.0.0
-git tag -a v1.0.0 -m "Lanzamiento oficial v1.0.0"
+# 1. Crear una etiqueta de versión v1.1.0
+git tag -a v1.1.0 -m "Lanzamiento Desktop + Android APK"
 
 # 2. Subir la etiqueta a GitHub
-git push origin v1.0.0
+git push origin v1.1.0
 ```
 
 GitHub Actions automáticamente:
-1. Ejecutará los 14 casos de prueba de integridad.
-2. Empaquetará `anki_day_review.ankiaddon`.
-3. Creará una entrada en la pestaña **Releases** de tu repositorio donde tú y tus usuarios podrán descargar el archivo con 1 solo clic.
+1. Ejecutará los **19 casos de prueba** de Python y las **pruebas unitarias JUnit** de Android.
+2. Empaquetará **`anki_day_review.ankiaddon`** (Anki Desktop).
+3. Compilará **`AnkiDayReview-android.apk`** (Android / AnkiDroid).
+4. Creará una entrada en la pestaña **Releases** de tu repositorio donde tú y tus usuarios podrán descargar tanto el `.ankiaddon` como el `.apk` directamente desde el navegador o teléfono.
+
+### Opción B: Compilar sin crear Release (desde la pestaña Actions)
+En cada `push` a `main`, o entrando en GitHub a **Actions → CI & Release Build → Run workflow**, encontrarás ambos archivos listos para descargar en la sección **Artifacts** al finalizar la ejecución.
