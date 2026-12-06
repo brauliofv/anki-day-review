@@ -166,4 +166,23 @@ class ReviewSessionManagerTest {
         assertEquals(2, recommended.size)
         assertFalse(recommended.contains("c4"))
     }
+
+    @Test
+    fun buildPracticePromptIncludesSelectionsWithoutNetwork() {
+        val prompt = ContextualStoryService.buildPracticePrompt(
+            words = listOf("shutter", "lens", "shutter"),
+            theme = "custom",
+            length = "medium",
+            level = "C1",
+            style = "dialogue",
+            customTopic = "Street photography"
+        )
+        assertTrue(prompt.contains("Diálogo natural"))
+        assertTrue(prompt.contains("Media (aproximadamente 160 a 230 palabras)"))
+        assertTrue(prompt.contains("C1 (Avanzado"))
+        assertTrue(prompt.contains("Tema libre: Street photography"))
+        assertTrue(prompt.contains("PALABRAS A INTEGRAR OBLIGATORIAMENTE (2):"))
+        assertTrue(prompt.contains("1. shutter"))
+        assertTrue(prompt.contains("2. lens"))
+    }
 }

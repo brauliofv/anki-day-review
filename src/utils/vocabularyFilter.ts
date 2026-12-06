@@ -343,3 +343,98 @@ export function deleteReadingFromHistory(id: string): SavedReadingEntry[] {
   const existing = loadReadingHistory();
   return persistReadingHistory(existing.filter((item) => item.id !== id));
 }
+
+const PROMPT_THEME_LABELS: Record<Exclude<StoryTheme, 'random' | 'custom'>, string> = {
+  photography: 'Fotografía',
+  science: 'Ciencia',
+  medicine: 'Medicina',
+  travel: 'Viajes y cultura',
+  technology: 'Tecnología e IA',
+  mystery: 'Misterio y ficción',
+  daily_life: 'Vida cotidiana',
+  history_art: 'Historia y arte',
+  business: 'Negocios y productividad',
+};
+
+export interface PracticePromptOptions {
+  words: string[];
+  theme: StoryTheme;
+  length?: StoryLength;
+  level?: StoryLevel;
+  style?: StoryStyle;
+  customTopic?: string;
+}
+
+/**
+ * Construye de forma determinista y 100% offline un prompt listo para copiar y pegar
+ * en cualquier interfaz de IA externa sin requerir servidor ni clave API.
+ */
+export function buildPracticePrompt({
+  words,
+  theme,
+  length = 'short',
+  level = 'B1-B2',
+  style = 'story',
+  customTopic = '',
+}: PracticePromptOptions): string {
+  const cleanWords: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of words) {
+    const w = raw.replace(/\s+/g, ' ').trim();
+    if (w && !seen.has(w.toLowerCase())) {
+      seen.add(w.toLowerCase());
+      cleanWords.push(w);
+    }
+    if (cleanWords.length >= 40) break;
+  }
+
+  let themeLabel = 'General';
+  if (theme === 'custom') {
+    const topic = customTopic.replace(/\s+/g, ' ').trim().slice(0, 80);
+    themeLabel = topic ? `Tema libre: ${topic}` : 'Tema libre elegido por el lector';
+  } else if (theme === 'random') {
+    themeLabel = 'Propuesta creativa aleatoria (elige un escenario original y atractivo)';
+  } else {
+    themeLabel = PROMPT_THEME_LABELS[theme] || 'General';
+  }
+
+  const formatDesc =
+    style === 'dialogue'
+      ? 'Diálogo natural entre dos personajes con turnos realistas'
+      : 'Historia o relato narrativo cohesionado en párrafos';
+
+  const lengthDesc =
+    length === 'medium'
+      ? 'Media (aproximadamente 160 a 230 palabras)'
+      : 'Breve (aproximadamente 100 a 150 palabras)';
+
+  const levelDesc =
+    level === 'A1-A2'
+      ? 'A1-A2 (Básico / Elemental: oraciones claras y vocabulario cotidiano)'
+      : level === 'C1'
+      ? 'C1 (Avanzado: redacción rica, matices y expresiones naturales)'
+      : 'B1-B2 (Intermedio: prosa fluida, conectores naturales y contexto descriptivo)';
+
+  const wordsBlock = cleanWords.map((w, idx) => `${idx + 1}. ${w}`).join('\n');
+
+  return [
+    'Actúa como un profesor experto de idiomas y redactor editorial.',
+    'Detecta automáticamente el idioma principal de mi lista de palabras y escribe la lectura exclusivamente en ESE idioma.',
+    '',
+    'CONFIGURACIÓN DE LA PRÁCTICA:',
+    `- Formato: ${formatDesc}`,
+    `- Extensión: ${lengthDesc}`,
+    `- Nivel de dificultad: ${levelDesc}`,
+    `- Tema de la lectura: ${themeLabel}`,
+    '',
+    `PALABRAS A INTEGRAR OBLIGATORIAMENTE (${cleanWords.length}):`,
+    wordsBlock,
+    '',
+    'INSTRUCCIONES DE ENTREGA:',
+    '1. Escribe un título atractivo en el idioma de las palabras.',
+    '2. Redacta el texto completo en ese mismo idioma integrando TODAS las palabras de la lista de forma natural y resáltalas en **negrita** dentro del texto.',
+    '3. Añade al final la traducción completa al español.',
+    '4. Incluye un mini glosario en español con cada palabra usada, su significado en este contexto y una breve nota útil.',
+    '5. Añade 3 preguntas rápidas (o 3 frases con huecos) para comprobar mi comprensión.',
+  ].join('\n');
+}

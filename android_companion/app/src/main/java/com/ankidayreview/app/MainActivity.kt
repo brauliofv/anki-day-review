@@ -1406,6 +1406,7 @@ fun ColumnScope.ContextualReadingScreen(
     var selectedTheme by remember { mutableStateOf("photography") }
     var customTopic by remember { mutableStateOf("") }
     var selectedLevel by remember { mutableStateOf("B1-B2") }
+    var selectedLength by remember { mutableStateOf("short") }
     var selectedStyle by remember { mutableStateOf("story") }
 
     var showServerSettings by remember { mutableStateOf(false) }
@@ -1424,6 +1425,7 @@ fun ColumnScope.ContextualReadingScreen(
     var isLoadingAiAudio by remember { mutableStateOf(false) }
     var generateError by remember { mutableStateOf<String?>(null) }
     var generatedStory by remember { mutableStateOf<ContextualStoryService.GeneratedStory?>(null) }
+    var generatedPromptText by remember { mutableStateOf<String?>(null) }
     var showTranslation by remember { mutableStateOf(false) }
     var isClozeMode by remember { mutableStateOf(false) }
     var revealedBlanks by remember { mutableStateOf<Set<Int>>(emptySet()) }
@@ -1752,7 +1754,7 @@ fun ColumnScope.ContextualReadingScreen(
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Nivel y formato", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Nivel, formato y extensión", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1775,6 +1777,19 @@ fun ColumnScope.ContextualReadingScreen(
                                 selected = selectedStyle == key,
                                 onClick = { selectedStyle = key },
                                 label = { Text(label, fontSize = 12.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ContextualStoryService.LENGTH_OPTIONS.forEach { (key, label) ->
+                            FilterChip(
+                                selected = selectedLength == key,
+                                onClick = { selectedLength = key },
+                                label = { Text("Extensión: $label", fontSize = 11.sp, maxLines = 1) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -1811,60 +1826,105 @@ fun ColumnScope.ContextualReadingScreen(
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
-                    Button(
-                        onClick = {
-                            if (selectedWords.isNotEmpty() && !isGenerating) {
-                                if (selectedTheme == "custom" && customTopic.isBlank()) {
-                                    generateError = "Escribe un tema libre antes de generar."
-                                } else {
-                                    onStopAudio()
-                                    isGenerating = true
-                                    generateError = null
-                                    showTranslation = false
-                                    isClozeMode = false
-                                    revealedBlanks = emptySet()
-                                    scope.launch {
-                                        try {
-                                            val result = withContext(Dispatchers.IO) {
-                                                ContextualStoryService.generateStory(
-                                                    backendBaseUrl = serverUrl,
-                                                    words = selectedWords,
-                                                    theme = selectedTheme,
-                                                    level = selectedLevel,
-                                                    style = selectedStyle,
-                                                    customTopic = customTopic
-                                                )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                if (selectedWords.isNotEmpty() && !isGenerating) {
+                                    if (selectedTheme == "custom" && customTopic.isBlank()) {
+                                        generateError = "Escribe un tema libre antes de generar."
+                                    } else {
+                                        onStopAudio()
+                                        isGenerating = true
+                                        generateError = null
+                                        generatedPromptText = null
+                                        showTranslation = false
+                                        isClozeMode = false
+                                        revealedBlanks = emptySet()
+                                        scope.launch {
+                                            try {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    ContextualStoryService.generateStory(
+                                                        backendBaseUrl = serverUrl,
+                                                        words = selectedWords,
+                                                        theme = selectedTheme,
+                                                        length = selectedLength,
+                                                        level = selectedLevel,
+                                                        style = selectedStyle,
+                                                        customTopic = customTopic
+                                                    )
+                                                }
+                                                generatedStory = result
+                                                historyList = ContextualStoryService.saveReadingToHistory(context, result)
+                                            } catch (e: Exception) {
+                                                generateError = e.message ?: "No se pudo conectar con el servidor."
+                                            } finally {
+                                                isGenerating = false
                                             }
-                                            generatedStory = result
-                                            historyList = ContextualStoryService.saveReadingToHistory(context, result)
-                                        } catch (e: Exception) {
-                                            generateError = e.message ?: "No se pudo conectar con el servidor."
-                                        } finally {
-                                            isGenerating = false
                                         }
                                     }
                                 }
+                            },
+                            enabled = selectedWords.isNotEmpty() && !isGenerating,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA6A12)),
+                            modifier = Modifier.weight(1.35f)
+                        ) {
+                            if (isGenerating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Generando...", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                            } else {
+                                Text(
+                                    "Generar texto (${selectedWords.size})",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
                             }
-                        },
-                        enabled = selectedWords.isNotEmpty() && !isGenerating,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA6A12)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (isGenerating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Generando lectura...", color = Color.White, fontWeight = FontWeight.Bold)
-                        } else {
-                            Text(
-                                "Generar texto (${selectedWords.size})",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (selectedWords.isNotEmpty()) {
+                                    if (selectedTheme == "custom" && customTopic.isBlank()) {
+                                        generateError = "Escribe un tema libre antes de generar el prompt."
+                                    } else {
+                                        generateError = null
+                                        val prompt = ContextualStoryService.buildPracticePrompt(
+                                            words = selectedWords,
+                                            theme = selectedTheme,
+                                            length = selectedLength,
+                                            level = selectedLevel,
+                                            style = selectedStyle,
+                                            customTopic = customTopic
+                                        )
+                                        generatedPromptText = prompt
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("AnkiDayReview Prompt", prompt))
+                                        Toast.makeText(
+                                            context,
+                                            "Prompt copiado. Pégalo en tu IA favorita.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            enabled = selectedWords.isNotEmpty(),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(0.85f)
+                        ) {
+                            Text("📋 Prompt", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
                         }
                     }
                 }
@@ -1881,6 +1941,64 @@ fun ColumnScope.ContextualReadingScreen(
                         fontSize = 12.sp,
                         modifier = Modifier.padding(12.dp)
                     )
+                }
+            }
+
+            generatedPromptText?.let { promptBody ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "📋 Prompt listo para tu IA",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            TextButton(
+                                onClick = { generatedPromptText = null },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("Ocultar", fontSize = 11.sp)
+                            }
+                        }
+                        Text(
+                            text = "Pégalo en ChatGPT, Gemini, Claude u otra IA para practicar sin configurar servidor:",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = promptBody,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 16.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .padding(10.dp)
+                        )
+                        Button(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("AnkiDayReview Prompt", promptBody))
+                                Toast.makeText(context, "Prompt copiado al portapapeles", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA6A12)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("📋 Copiar prompt otra vez", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
 

@@ -33,10 +33,73 @@ object ContextualStoryService {
     )
 
     val LEVEL_OPTIONS: List<String> = listOf("A1-A2", "B1-B2", "C1")
+    val LENGTH_OPTIONS: List<Pair<String, String>> = listOf(
+        "short" to "Breve",
+        "medium" to "Media"
+    )
     val STYLE_OPTIONS: List<Pair<String, String>> = listOf(
         "story" to "Historia",
         "dialogue" to "Diálogo"
     )
+
+    fun buildPracticePrompt(
+        words: List<String>,
+        theme: String,
+        length: String = "short",
+        level: String = "B1-B2",
+        style: String = "story",
+        customTopic: String = ""
+    ): String {
+        val cleanWords = words.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(40)
+        val themeLabel = when (theme) {
+            "custom" -> {
+                val topic = customTopic.trim()
+                if (topic.isNotEmpty()) "Tema libre: $topic" else "Tema libre elegido por el lector"
+            }
+            "random" -> "Propuesta creativa aleatoria (elige un escenario original y atractivo)"
+            else -> THEME_OPTIONS.firstOrNull { it.first == theme }?.second
+                ?.replace(Regex("^[^\\p{L}]+"), "")
+                ?.trim()
+                ?: "General"
+        }
+        val formatDesc = if (style == "dialogue") {
+            "Diálogo natural entre dos personajes con turnos realistas"
+        } else {
+            "Historia o relato narrativo cohesionado en párrafos"
+        }
+        val lengthDesc = if (length == "medium") {
+            "Media (aproximadamente 160 a 230 palabras)"
+        } else {
+            "Breve (aproximadamente 100 a 150 palabras)"
+        }
+        val levelDesc = when (level) {
+            "A1-A2" -> "A1-A2 (Básico / Elemental: oraciones claras y vocabulario cotidiano)"
+            "C1" -> "C1 (Avanzado: redacción rica, matices y expresiones naturales)"
+            else -> "B1-B2 (Intermedio: prosa fluida, conectores naturales y contexto descriptivo)"
+        }
+        val wordListBlock = cleanWords.mapIndexed { index, w -> "${index + 1}. $w" }.joinToString("\n")
+
+        return """
+Actúa como un profesor experto de idiomas y redactor editorial.
+Detecta automáticamente el idioma principal de mi lista de palabras y escribe la lectura exclusivamente en ESE idioma.
+
+CONFIGURACIÓN DE LA PRÁCTICA:
+- Formato: $formatDesc
+- Extensión: $lengthDesc
+- Nivel de dificultad: $levelDesc
+- Tema de la lectura: $themeLabel
+
+PALABRAS A INTEGRAR OBLIGATORIAMENTE (${cleanWords.size}):
+$wordListBlock
+
+INSTRUCCIONES DE ENTREGA:
+1. Escribe un título atractivo en el idioma de las palabras.
+2. Redacta el texto completo en ese mismo idioma integrando TODAS las palabras de la lista de forma natural y resáltalas en **negrita** dentro del texto.
+3. Añade al final la traducción completa al español.
+4. Incluye un mini glosario en español con cada palabra usada, su significado en este contexto y una breve nota útil.
+5. Añade 3 preguntas rápidas (o 3 frases con huecos) para comprobar mi comprensión.
+        """.trimIndent()
+    }
 
     data class WordCandidate(
         val id: String,

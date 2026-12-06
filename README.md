@@ -54,7 +54,8 @@ Conecta las palabras repasadas hoy con relatos o diálogos reales para aprender 
   9. Negocios y productividad
   10. Propuesta aleatoria
   11. Tema libre personalizado (escribe tu propio tema)
-- **Nivel CEFR y formato**: elige entre **`A1-A2`**, **`B1-B2`** o **`C1`**, y formato **Historia** o **Diálogo**.
+- **Nivel CEFR, formato y extensión**: elige entre **`A1-A2`**, **`B1-B2`** o **`C1`**, formato **Historia** o **Diálogo**, y extensión **Breve** o **Media**.
+- **Botón «📋 Prompt» 100% offline (Web, Escritorio y Android)**: genera automáticamente un *prompt* estructurado con tus palabras, temática, nivel, formato y extensión, y lo copia al portapapeles **sin usar servidor ni terminal**, listo para pegar en ChatGPT, Gemini, Claude o tu IA favorita.
 - **Descarte automático inteligente + lista editable**: filtra y aparta automáticamente tarjetas de **solo imagen**, **solo audio** (`[sound:...]`), nombres de archivo o marcadores vacíos (con visor desplegable de descartadas), permitiendo marcar/desmarcar palabras o añadir palabras manuales.
 - **Lote recomendado inteligente**: selecciona automáticamente hasta **12 palabras** en el idioma/sistema de escritura dominante, **priorizando las tarjetas falladas hoy** (`[Refuerzo]`), además de accesos rápidos para **Falladas**, **Todas** o **Ninguna**.
 - **Texto interactivo y traducción desplegable**: palabras objetivo resaltadas en su idioma original; al tocar una palabra se muestra su significado en español (glosario integrado) y pronunciación, con panel desplegable de traducción completa.
@@ -106,7 +107,7 @@ GEMINI_API_KEY="tu_clave_de_gemini" npm run dev
 - **En Anki Desktop (mismo PC)**: pulsa el botón **«Usar local»** o escribe `http://127.0.0.1:3000`.
 - **En Android (mismo Wi-Fi)**: escribe la IP local de tu ordenador (por ejemplo `http://192.168.1.50:3000`).
 
-*(Recuerda que todas las lecturas ya generadas permanecen accesibles en **Historial offline** junto con **TTS Sistema / TTS**, sin depender de internet ni del servidor).*
+*(Recuerda que también puedes usar el botón **«📋 Prompt»** en cualquier momento para copiar las instrucciones listas sin conexión, y que todas las lecturas ya generadas permanecen accesibles en **Historial offline** junto con **TTS Sistema / TTS**).*
 
 ---
 
@@ -185,7 +186,7 @@ anki-day-review/
 │           └── test/java/com/ankidayreview/app/
 │               └── ReviewSessionManagerTest.kt
 ├── tests/
-│   └── test_anki_day_review.py            # Suite de pruebas Python (24 casos, incluye lectura contextual e historial)
+│   └── test_anki_day_review.py            # Suite de pruebas Python (25 casos, incluye lectura contextual, historial y prompt offline)
 ├── src/                                   # Simulador web interactivo, Estudio Contextual y generador .ankiaddon
 ├── GUIA_INSTALACION_LINUX.md              # Guía detallada para Linux
 ├── GUIA_ANKIDROID.md                      # Guía detallada para Android / AnkiDroid
@@ -197,7 +198,7 @@ anki-day-review/
 
 ## 8. Pruebas Automatizadas
 
-- **Complemento de escritorio y lógica Python (24 pruebas)**:
+- **Complemento de escritorio y lógica Python (25 pruebas)**:
   ```bash
   python3 tests/test_anki_day_review.py
   ```

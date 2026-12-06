@@ -66,6 +66,11 @@ STYLE_OPTIONS = [
     ("dialogue", "Diálogo"),
 ]
 
+LENGTH_OPTIONS = [
+    ("short", "Breve"),
+    ("medium", "Media"),
+]
+
 try:
     from PyQt6.QtCore import Qt, QThread, pyqtSignal
     from aqt.qt import (
@@ -466,6 +471,99 @@ def build_cloze_story_html(
     )
 
 
+def copy_text_to_clipboard(text: str) -> bool:
+    """Copia texto al portapapeles del sistema operativo si Qt está activo."""
+    if not text:
+        return False
+    try:
+        from aqt.qt import QApplication
+        app = QApplication.instance()
+        if app is not None and app.clipboard() is not None:
+            app.clipboard().setText(text)
+            return True
+    except Exception:
+        pass
+    try:
+        if QT_VER == 6:
+            from PyQt6.QtWidgets import QApplication
+        elif QT_VER == 5:
+            from PyQt5.QtWidgets import QApplication
+        else:
+            return False
+        app = QApplication.instance()
+        if app is not None and app.clipboard() is not None:
+            app.clipboard().setText(text)
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def build_practice_prompt(
+    words: List[str],
+    theme: str,
+    length: str = "short",
+    level: str = "B1-B2",
+    style: str = "story",
+    custom_topic: str = "",
+) -> str:
+    """Genera un prompt estructurado 100% offline para copiar y pegar en cualquier IA externa."""
+    clean_words: List[str] = []
+    seen: Set[str] = set()
+    for raw in words:
+        w = re.sub(r"\s+", " ", str(raw or "")).strip()
+        if w and w.lower() not in seen:
+            seen.add(w.lower())
+            clean_words.append(w)
+        if len(clean_words) >= 40:
+            break
+
+    if theme == "custom":
+        clean_custom = re.sub(r"\s+", " ", (custom_topic or "").strip())[:80]
+        theme_label = f"Tema libre: {clean_custom}" if clean_custom else "Tema libre elegido por el lector"
+    elif theme == "random":
+        theme_label = "Propuesta creativa aleatoria (elige un escenario original y atractivo)"
+    else:
+        theme_label = dict(THEME_OPTIONS).get(theme, "General")
+
+    format_desc = (
+        "Diálogo natural entre dos personajes con turnos realistas"
+        if style == "dialogue"
+        else "Historia o relato narrativo cohesionado en párrafos"
+    )
+    length_desc = (
+        "Media (aproximadamente 160 a 230 palabras)"
+        if length == "medium"
+        else "Breve (aproximadamente 100 a 150 palabras)"
+    )
+    if level == "A1-A2":
+        level_desc = "A1-A2 (Básico / Elemental: oraciones claras y vocabulario cotidiano)"
+    elif level == "C1":
+        level_desc = "C1 (Avanzado: redacción rica, matices y expresiones naturales)"
+    else:
+        level_desc = "B1-B2 (Intermedio: prosa fluida, conectores naturales y contexto descriptivo)"
+
+    words_block = "\n".join(f"{idx}. {w}" for idx, w in enumerate(clean_words, start=1))
+
+    return (
+        "Actúa como un profesor experto de idiomas y redactor editorial.\n"
+        "Detecta automáticamente el idioma principal de mi lista de palabras y escribe la lectura exclusivamente en ESE idioma.\n\n"
+        "CONFIGURACIÓN DE LA PRÁCTICA:\n"
+        f"- Formato: {format_desc}\n"
+        f"- Extensión: {length_desc}\n"
+        f"- Nivel de dificultad: {level_desc}\n"
+        f"- Tema de la lectura: {theme_label}\n\n"
+        f"PALABRAS A INTEGRAR OBLIGATORIAMENTE ({len(clean_words)}):\n"
+        f"{words_block}\n\n"
+        "INSTRUCCIONES DE ENTREGA:\n"
+        "1. Escribe un título atractivo en el idioma de las palabras.\n"
+        "2. Redacta el texto completo en ese mismo idioma integrando TODAS las palabras de la lista de forma natural y resáltalas en **negrita** dentro del texto.\n"
+        "3. Añade al final la traducción completa al español.\n"
+        "4. Incluye un mini glosario en español con cada palabra usada, su significado en este contexto y una breve nota útil.\n"
+        "5. Añade 3 preguntas rápidas (o 3 frases con huecos) para comprobar mi comprensión."
+    )
+
+
 def normalize_backend_url(raw_url: str) -> str:
     cleaned = (raw_url or "").strip().rstrip("/")
     if cleaned.startswith(("https://", "http://")):
@@ -855,6 +953,7 @@ class _StoryWorker(QThread):
         backend_url: str,
         words: List[str],
         theme: str,
+        length: str = "short",
         level: str = "B1-B2",
         style: str = "story",
         custom_topic: str = "",
@@ -863,6 +962,7 @@ class _StoryWorker(QThread):
         self.backend_url = backend_url
         self.words = words
         self.theme = theme
+        self.length = length
         self.level = level
         self.style = style
         self.custom_topic = custom_topic
@@ -873,6 +973,7 @@ class _StoryWorker(QThread):
                 self.backend_url,
                 self.words,
                 self.theme,
+                length=self.length,
                 level=self.level,
                 style=self.style,
                 custom_topic=self.custom_topic,
@@ -1097,7 +1198,7 @@ class ContextualReadingDialog(QDialog):
         self.input_custom_topic.setVisible(False)
         left_layout.addWidget(self.input_custom_topic)
 
-        # Nivel y formato
+        # Nivel, formato y extensión
         opts_row = QHBoxLayout()
         self.combo_level = QComboBox()
         for l_key, l_label in LEVEL_OPTIONS:
@@ -1109,6 +1210,11 @@ class ContextualReadingDialog(QDialog):
         for s_key, s_label in STYLE_OPTIONS:
             self.combo_style.addItem(s_label, s_key)
         opts_row.addWidget(self.combo_style)
+
+        self.combo_length = QComboBox()
+        for len_key, len_label in LENGTH_OPTIONS:
+            self.combo_length.addItem(len_label, len_key)
+        opts_row.addWidget(self.combo_length)
         left_layout.addLayout(opts_row)
 
         # URL servidor + acceso rápido local + prueba conexión
@@ -1139,14 +1245,28 @@ class ContextualReadingDialog(QDialog):
         self.lbl_conn_status.setVisible(False)
         left_layout.addWidget(self.lbl_conn_status)
 
+        actions_row = QHBoxLayout()
         self.btn_generate = QPushButton("Generar lectura")
         self.btn_generate.setStyleSheet(
             "QPushButton { background-color: #ea6a12; color: #ffffff; font-weight: 700; "
-            "padding: 9px 16px; border-radius: 6px; border: none; }"
+            "padding: 9px 14px; border-radius: 6px; border: none; }"
             "QPushButton:disabled { background-color: #475569; color: #cbd5e1; }"
         )
         self.btn_generate.clicked.connect(self._on_generate)
-        left_layout.addWidget(self.btn_generate)
+        actions_row.addWidget(self.btn_generate, stretch=3)
+
+        self.btn_copy_prompt = QPushButton("📋 Prompt")
+        self.btn_copy_prompt.setToolTip(
+            "Genera un prompt estructurado sin conexión y lo copia para pegarlo en ChatGPT, Gemini o Claude"
+        )
+        self.btn_copy_prompt.setStyleSheet(
+            f"QPushButton {{ background-color: {surface}; color: {fg}; font-weight: 700; "
+            f"padding: 9px 12px; border-radius: 6px; border: 1px solid #ea6a12; }}"
+            f"QPushButton:hover {{ background-color: {bg}; }}"
+        )
+        self.btn_copy_prompt.clicked.connect(self._on_copy_prompt)
+        actions_row.addWidget(self.btn_copy_prompt, stretch=2)
+        left_layout.addLayout(actions_row)
 
         body.addWidget(left_panel, stretch=4)
 
@@ -1398,6 +1518,7 @@ class ContextualReadingDialog(QDialog):
 
         level = str(self.combo_level.currentData() or "B1-B2")
         style = str(self.combo_style.currentData() or "story")
+        length = str(self.combo_length.currentData() or "short")
 
         self.tts.stop()
         self.btn_generate.setEnabled(False)
@@ -1408,6 +1529,7 @@ class ContextualReadingDialog(QDialog):
             self.input_server_url.text(),
             words,
             theme,
+            length=length,
             level=level,
             style=style,
             custom_topic=custom_topic,
@@ -1415,6 +1537,58 @@ class ContextualReadingDialog(QDialog):
         self._worker.finished_story.connect(self._on_story_ready)
         self._worker.failed_story.connect(self._on_story_error)
         self._worker.start()
+
+    def _on_copy_prompt(self):
+        words = self._get_selected_words()
+        if not words:
+            self.lbl_story_meta.setText("Selecciona al menos una palabra válida para generar el prompt.")
+            return
+
+        theme = str(self.combo_theme.currentData() or "photography")
+        custom_topic = self.input_custom_topic.text().strip()
+        if theme == "custom" and not custom_topic:
+            self.lbl_story_meta.setText("Escribe tu tema libre personalizado antes de generar el prompt.")
+            return
+
+        level = str(self.combo_level.currentData() or "B1-B2")
+        style = str(self.combo_style.currentData() or "story")
+        length = str(self.combo_length.currentData() or "short")
+
+        prompt_text = build_practice_prompt(
+            words=words,
+            theme=theme,
+            length=length,
+            level=level,
+            style=style,
+            custom_topic=custom_topic,
+        )
+        copied = copy_text_to_clipboard(prompt_text)
+
+        self.tts.stop()
+        self._current_story = None
+        self._cloze_mode = False
+        self._revealed_indices = set()
+        self.inspector_frame.setVisible(False)
+        self.btn_reveal_all.setVisible(False)
+        self.btn_speak_ai.setEnabled(False)
+        self.btn_speak_tts.setEnabled(False)
+        self.btn_stop_tts.setEnabled(False)
+        self.btn_toggle_cloze.setEnabled(False)
+        self.btn_toggle_translation.setEnabled(False)
+        self.translation_browser.setVisible(False)
+
+        c = self._colors
+        self.lbl_story_meta.setText(
+            "✅ Prompt copiado al portapapeles. Pégalo en tu IA favorita (ChatGPT, Gemini, Claude) para practicar."
+            if copied
+            else "📋 Prompt generado sin conexión. Selecciona el texto abajo y cópialo en tu IA favorita."
+        )
+        self.lbl_story_title.setText("Prompt estructurado listo para practicar")
+        escaped_prompt = html_lib.escape(prompt_text)
+        self.story_browser.setHtml(
+            f'<pre style="white-space: pre-wrap; color: {c["fg"]}; font-family: monospace; '
+            f'font-size: 13px; line-height: 1.55;">{escaped_prompt}</pre>'
+        )
 
     def _on_story_ready(self, story: Dict[str, Any]):
         self.btn_generate.setEnabled(True)

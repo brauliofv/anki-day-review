@@ -539,6 +539,26 @@ class TestAnkiDayReview(unittest.TestCase):
             self.assertEqual(remaining, [])
             self.assertEqual(load_reading_history(history_path=hist_path), [])
 
+    def test_25_generador_prompt_offline(self):
+        """Prueba 25. build_practice_prompt arma el prompt estructurado con todas las elecciones sin usar red."""
+        from anki_day_review.story_reading import build_practice_prompt
+
+        prompt = build_practice_prompt(
+            words=["aperture", "exposure", "aperture"],
+            theme="custom",
+            length="medium",
+            level="C1",
+            style="dialogue",
+            custom_topic="Fotografía nocturna",
+        )
+        self.assertIn("Diálogo natural", prompt)
+        self.assertIn("Media (aproximadamente 160 a 230 palabras)", prompt)
+        self.assertIn("C1 (Avanzado", prompt)
+        self.assertIn("Tema libre: Fotografía nocturna", prompt)
+        self.assertIn("PALABRAS A INTEGRAR OBLIGATORIAMENTE (2):", prompt)
+        self.assertIn("1. aperture", prompt)
+        self.assertIn("2. exposure", prompt)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
