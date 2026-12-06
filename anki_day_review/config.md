@@ -17,3 +17,6 @@ Este archivo describe las opciones disponibles en `config.json` para personaliza
 
 - **`sound_enabled`** (booleano, por defecto `true`):
   Permite la reproducción de archivos de audio incluidos en la tarjeta (`[sound:...]`).
+
+- **`story_backend_url`** (cadena):
+  Dirección del servicio de lectura contextual utilizado para generar relatos temáticos a partir de las palabras repasadas hoy.

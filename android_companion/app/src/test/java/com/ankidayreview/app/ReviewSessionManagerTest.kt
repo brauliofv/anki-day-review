@@ -109,4 +109,61 @@ class ReviewSessionManagerTest {
         assertTrue(rendered.contains("href=\"ankiplayidx:q:0\""))
         assertTrue(rendered.contains("<svg"))
     }
+
+    @Test
+    fun extractVocabularyDiscardsImageOnlyAndAudioOnlyCards() {
+        val cards = listOf(
+            AnkiDroidContract.CardContent(
+                id = 1L,
+                questionHtml = "<ruby>記憶<rt>きおく</rt></ruby>",
+                answerHtml = "memory",
+                rawNoteFields = "<ruby>記憶<rt>きおく</rt></ruby>\u001Fmemory",
+                deckName = "Japanese"
+            ),
+            AnkiDroidContract.CardContent(
+                id = 2L,
+                questionHtml = "<img src=\"04_0073.jpg\" /> [sound:04_0073.mp3]",
+                answerHtml = "<img src=\"04_0073_ans.jpg\" />",
+                imageFiles = listOf("04_0073.jpg"),
+                questionAudioFiles = listOf("04_0073.mp3"),
+                rawNoteFields = "<img src=\"04_0073.jpg\" />\u001F[sound:04_0073.mp3]",
+                deckName = "Visual"
+            ),
+            AnkiDroidContract.CardContent(
+                id = 3L,
+                questionHtml = "patient",
+                answerHtml = "Meaning",
+                rawNoteFields = "patient\u001FMeaning",
+                deckName = "English"
+            )
+        )
+
+        val result = ContextualStoryService.extractVocabularyFromCards(cards)
+        assertEquals(listOf("記憶", "patient"), result.candidates.map { it.word })
+        assertEquals(1, result.discarded.size)
+        assertEquals("Solo imagen", result.discarded.first().reason)
+    }
+
+    @Test
+    fun recommendedBatchPrioritizesFailedCardsAndMatchesScript() {
+        val candidates = listOf(
+            ContextualStoryService.WordCandidate(
+                id = "c1", cardId = 1L, word = "resilient", deckName = "EN", failedToday = false, script = "latin"
+            ),
+            ContextualStoryService.WordCandidate(
+                id = "c2", cardId = 2L, word = "abandon", deckName = "EN", failedToday = false, script = "latin"
+            ),
+            ContextualStoryService.WordCandidate(
+                id = "c3", cardId = 3L, word = "patient", deckName = "EN", failedToday = true, script = "latin"
+            ),
+            ContextualStoryService.WordCandidate(
+                id = "c4", cardId = 4L, word = "記憶", deckName = "JP", failedToday = false, script = "japanese"
+            )
+        )
+
+        val recommended = ContextualStoryService.computeRecommendedBatchIds(candidates, maxCount = 2)
+        assertTrue(recommended.contains("c3"))
+        assertEquals(2, recommended.size)
+        assertFalse(recommended.contains("c4"))
+    }
 }

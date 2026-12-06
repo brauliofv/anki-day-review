@@ -424,6 +424,121 @@ class TestAnkiDayReview(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(played, [("q", 0), ("a", 1)])
 
+    def test_20_filtro_vocabulario_descarta_solo_imagen_y_audio(self):
+        """Prueba 20. El extractor de lectura descarta tarjetas de solo imagen/audio y limpia ruby/HTML."""
+        from anki_day_review.story_reading import extract_vocabulary_from_anki_cards
+
+        cards_data = [
+            {
+                "id": 1,
+                "deck_name": "Japanese",
+                "raw_fields": ["<ruby>記憶<rt>きおく</rt></ruby>", "memory"],
+                "question_html": "<ruby>記憶<rt>きおく</rt></ruby>",
+            },
+            {
+                "id": 2,
+                "deck_name": "Visual",
+                "raw_fields": ['<img src="04_0073.jpg" /> [sound:04_0073.mp3]'],
+                "question_html": '<img src="04_0073.jpg" />',
+            },
+            {
+                "id": 3,
+                "deck_name": "English",
+                "raw_fields": ["patient", "Meaning"],
+                "question_html": "patient",
+            },
+        ]
+
+        candidates, discarded = extract_vocabulary_from_anki_cards(cards_data)
+        self.assertEqual([c["word"] for c in candidates], ["記憶", "patient"])
+        self.assertEqual(len(discarded), 1)
+        self.assertEqual(discarded[0]["reason"], "Solo imagen")
+
+    def test_21_resaltado_seguro_html_lectura(self):
+        """Prueba 21. El visor de lectura escapa HTML inseguro y resalta palabras objetivo."""
+        from anki_day_review.story_reading import build_highlighted_story_html
+
+        segments = [
+            {"text": "The <script>alert(1)</script> photographer was ", "isTargetWord": False},
+            {"text": "patient", "isTargetWord": True},
+            {"text": ".", "isTargetWord": False},
+        ]
+        rendered = build_highlighted_story_html(segments, night_mode=False)
+        self.assertNotIn("<script>", rendered)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", rendered)
+        self.assertIn("patient", rendered)
+        self.assertIn("#fef3c7", rendered)
+
+    def test_22_lote_recomendado_prioriza_falladas_y_escritura(self):
+        """Prueba 22. compute_recommended_batch_words prioriza tarjetas falladas y agrupa por escritura."""
+        from anki_day_review.story_reading import compute_recommended_batch_words
+
+        candidates = [
+            {"word": "camera", "failed_today": False, "script": "latin"},
+            {"word": "aperture", "failed_today": True, "script": "latin"},
+            {"word": "shutter", "failed_today": False, "script": "latin"},
+            {"word": "記憶", "failed_today": True, "script": "cjk"},
+            {"word": "exposure", "failed_today": True, "script": "latin"},
+        ]
+        batch = compute_recommended_batch_words(candidates, max_count=3)
+        self.assertEqual(batch[:2], ["aperture", "exposure"])
+        self.assertEqual(batch[2], "camera")
+        self.assertNotIn("記憶", batch)
+
+    def test_23_modo_huecos_cloze_escapa_html(self):
+        """Prueba 23. build_cloze_story_html oculta palabras no reveladas y escapa HTML inseguro."""
+        from anki_day_review.story_reading import build_cloze_story_html
+
+        segments = [
+            {"text": "The <b>light</b> hit the ", "isTargetWord": False},
+            {"text": "lens", "isTargetWord": True},
+            {"text": " softly.", "isTargetWord": False},
+        ]
+        hidden_html = build_cloze_story_html(segments, revealed_indices=set(), night_mode=False)
+        self.assertNotIn("<b>light</b>", hidden_html)
+        self.assertIn("&lt;b&gt;light&lt;/b&gt;", hidden_html)
+        self.assertIn("revealblank:1", hidden_html)
+        self.assertNotIn("lens", hidden_html)
+
+        revealed_html = build_cloze_story_html(segments, revealed_indices={1}, night_mode=False)
+        self.assertIn("inspectword:1", revealed_html)
+        self.assertIn("lens", revealed_html)
+
+    def test_24_historial_lecturas_offline(self):
+        """Prueba 24. Guarda, fija favorito y elimina lecturas locales sin tocar la colección Anki."""
+        import tempfile
+        from anki_day_review.story_reading import (
+            save_reading_to_history,
+            load_reading_history,
+            toggle_favorite_reading,
+            delete_reading_from_history,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hist_path = os.path.join(tmpdir, "history.json")
+            story = {
+                "title": "Silent Shutter",
+                "resolvedThemeLabel": "Fotografía",
+                "plainText": "A quiet lens.",
+                "segments": [{"text": "A quiet lens.", "isTargetWord": False}],
+            }
+            entries = save_reading_to_history(story, history_path=hist_path)
+            self.assertEqual(len(entries), 1)
+            entry_id = entries[0]["id"]
+
+            # Evita duplicados exactos
+            entries_dup = save_reading_to_history(story, history_path=hist_path)
+            self.assertEqual(len(entries_dup), 1)
+
+            # Alterna favorito
+            favs = toggle_favorite_reading(entry_id, history_path=hist_path)
+            self.assertTrue(favs[0]["isFavorite"])
+
+            # Elimina del historial
+            remaining = delete_reading_from_history(entry_id, history_path=hist_path)
+            self.assertEqual(remaining, [])
+            self.assertEqual(load_reading_history(history_path=hist_path), [])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

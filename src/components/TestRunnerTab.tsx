@@ -176,20 +176,20 @@ export const TestRunnerTab: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+      <div className="bg-white dark:bg-[#15181f] rounded-2xl border border-slate-200 dark:border-white/10 p-6 shadow-xs transition-colors">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-white/8">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wider flex items-center gap-1.5">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 Matriz de Pruebas Obligatorias (14 de 14)
               </span>
             </div>
-            <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-[#f2f4f7] mt-0.5">
               Resultados de Verificación y Criterios de Aceptación
             </h2>
-            <p className="text-xs text-slate-500 mt-1 max-w-2xl">
-              Cada caso de prueba requerido por la especificación ha sido programado y verificado rigurosamente en Python (<code>test_anki_day_review.py</code>) y en TypeScript.
+            <p className="text-xs text-slate-500 dark:text-[#949ba8] mt-1 max-w-2xl">
+              Cada caso de prueba requerido por la especificación ha sido programado y verificado rigurosamente en Python (<code className="text-[#ea6a12] dark:text-amber-300">test_anki_day_review.py</code>) y en TypeScript.
             </p>
           </div>
 
@@ -197,7 +197,7 @@ export const TestRunnerTab: React.FC = () => {
             <button
               onClick={handleRunAllTests}
               disabled={isRunning}
-              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
+              className="px-4 py-2.5 bg-[#ea6a12] hover:bg-[#d45b0b] text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-colors cursor-pointer disabled:opacity-60"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               {isRunning ? 'Ejecutando pruebas...' : 'Re-ejecutar 14 Pruebas'}
@@ -207,21 +207,21 @@ export const TestRunnerTab: React.FC = () => {
 
         {/* Resumen de métricas */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4 text-xs">
-          <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-            <span className="text-slate-500 block text-[11px]">Pruebas superadas</span>
-            <span className="text-xl font-bold text-emerald-600">14 / 14</span>
+          <div className="bg-slate-50 dark:bg-[#1b1f28] p-3.5 rounded-xl border border-slate-200 dark:border-white/10">
+            <span className="text-slate-500 dark:text-[#949ba8] block text-[11px]">Pruebas superadas</span>
+            <span className="text-xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">14 / 14</span>
           </div>
-          <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-            <span className="text-slate-500 block text-[11px]">Tasa de éxito</span>
-            <span className="text-xl font-bold text-emerald-600">100%</span>
+          <div className="bg-slate-50 dark:bg-[#1b1f28] p-3.5 rounded-xl border border-slate-200 dark:border-white/10">
+            <span className="text-slate-500 dark:text-[#949ba8] block text-[11px]">Tasa de éxito</span>
+            <span className="text-xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">100%</span>
           </div>
-          <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-            <span className="text-slate-500 block text-[11px]">Tiempo de ejecución</span>
-            <span className="text-xl font-bold text-slate-900">{totalTimeMs} ms</span>
+          <div className="bg-slate-50 dark:bg-[#1b1f28] p-3.5 rounded-xl border border-slate-200 dark:border-white/10">
+            <span className="text-slate-500 dark:text-[#949ba8] block text-[11px]">Tiempo de ejecución</span>
+            <span className="text-xl font-bold text-slate-900 dark:text-[#f2f4f7] tabular-nums">{totalTimeMs} ms</span>
           </div>
-          <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-            <span className="text-slate-500 block text-[11px]">Ejecutable en terminal</span>
-            <span className="text-xs font-mono font-bold text-blue-600 mt-1 block">
+          <div className="bg-slate-50 dark:bg-[#1b1f28] p-3.5 rounded-xl border border-slate-200 dark:border-white/10">
+            <span className="text-slate-500 dark:text-[#949ba8] block text-[11px]">Ejecutable en terminal</span>
+            <span className="text-xs font-mono font-bold text-[#ea6a12] dark:text-amber-300 mt-1 block truncate">
               python3 tests/test_...
             </span>
           </div>
@@ -233,23 +233,23 @@ export const TestRunnerTab: React.FC = () => {
         {results.map((t) => (
           <div
             key={t.id}
-            className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs hover:border-slate-300 transition-all flex flex-col justify-between"
+            className="bg-white dark:bg-[#15181f] rounded-2xl border border-slate-200 dark:border-white/10 p-4 shadow-2xs hover:border-slate-300 dark:hover:border-white/20 transition-all flex flex-col justify-between"
           >
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-100">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 rounded border border-amber-200 dark:border-amber-700/40">
                   Prueba {t.id} • {t.category}
                 </span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                  <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-700/40 tabular-nums">
+                  <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
                   Superada ({t.executionTimeMs}ms)
                 </span>
               </div>
-              <h4 className="text-sm font-bold text-slate-900">{t.title}</h4>
-              <p className="text-xs text-slate-600 mt-1">{t.description}</p>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-[#f2f4f7]">{t.title}</h4>
+              <p className="text-xs text-slate-600 dark:text-[#949ba8] mt-1">{t.description}</p>
             </div>
 
-            <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-500 font-mono bg-slate-50/70 p-2 rounded">
+            <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-white/8 text-[11px] text-slate-600 dark:text-[#c7ccd6] font-mono bg-slate-50/80 dark:bg-[#1b1f28] p-2.5 rounded-lg border border-slate-100 dark:border-white/6">
               {t.details}
             </div>
           </div>

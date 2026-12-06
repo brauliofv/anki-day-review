@@ -18,7 +18,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,10 +28,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -41,6 +46,46 @@ import java.io.File
 import java.io.FileInputStream
 import java.net.URLDecoder
 import java.util.Locale
+
+private val AnkiTwilightDarkColorScheme = darkColorScheme(
+    primary = Color(0xFFEA6A12),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF231C14),
+    onPrimaryContainer = Color(0xFFFDE68A),
+    secondary = Color(0xFFFBBF24),
+    onSecondary = Color(0xFF1A140B),
+    secondaryContainer = Color(0xFF242834),
+    onSecondaryContainer = Color(0xFFE6EAF2),
+    tertiary = Color(0xFF10B981),
+    onTertiary = Color(0xFF06281E),
+    background = Color(0xFF0D0F12),
+    onBackground = Color(0xFFF2F4F7),
+    surface = Color(0xFF15181F),
+    onSurface = Color(0xFFF2F4F7),
+    surfaceVariant = Color(0xFF1C2029),
+    onSurfaceVariant = Color(0xFF949BA8),
+    outline = Color(0xFF2A303C)
+)
+
+private val AnkiDaylightLightColorScheme = lightColorScheme(
+    primary = Color(0xFFEA6A12),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFF7ED),
+    onPrimaryContainer = Color(0xFF9A3412),
+    secondary = Color(0xFFD97706),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFEEF0F4),
+    onSecondaryContainer = Color(0xFF1F242D),
+    tertiary = Color(0xFF059669),
+    onTertiary = Color.White,
+    background = Color(0xFFF5F6F8),
+    onBackground = Color(0xFF111418),
+    surface = Color.White,
+    onSurface = Color(0xFF111418),
+    surfaceVariant = Color(0xFFEEF0F4),
+    onSurfaceVariant = Color(0xFF5C6470),
+    outline = Color(0xFFE2E6EC)
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -63,19 +108,36 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val darkTheme = isSystemInDarkTheme()
-            val colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
+            val prefs = remember { getSharedPreferences("anki_day_review_prefs", Context.MODE_PRIVATE) }
+            var isAppDarkTheme by remember {
+                mutableStateOf(prefs.getBoolean("app_dark_theme", true))
+            }
+            val colorScheme = if (isAppDarkTheme) AnkiTwilightDarkColorScheme else AnkiDaylightLightColorScheme
             MaterialTheme(colorScheme = colorScheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
                     AnkiDayReviewApp(
+                        isAppDarkTheme = isAppDarkTheme,
+                        onToggleAppTheme = { nextDark ->
+                            isAppDarkTheme = nextDark
+                            prefs.edit().putBoolean("app_dark_theme", nextDark).apply()
+                        },
                         onPlayAudio = { audioFiles, mediaDir, fallbackText ->
                             playCardAudio(audioFiles, mediaDir, fallbackText)
                         },
                         onPlayInlineAudio = { url, audioFiles, mediaDir, fallbackText ->
                             playInlineAudioUrl(url, audioFiles, mediaDir, fallbackText)
+                        },
+                        onSpeakStory = { text, langCode ->
+                            speakText(text, explicitLangCode = langCode)
+                        },
+                        onPlayAiAudioFile = { wavFile ->
+                            playLocalWavFile(wavFile)
+                        },
+                        onStopAudio = {
+                            stopCurrentAudio()
                         },
                         getAudioDiagnostics = {
                             "TTS: $ttsStatusText | Último audio: $lastAudioLog"
@@ -83,6 +145,14 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    private fun playLocalWavFile(wavFile: File) {
+        stopCurrentAudio()
+        if (wavFile.exists() && wavFile.length() > 0L) {
+            lastAudioLog = "Voz IA servidor (${wavFile.name})"
+            playSequentialFiles(listOf(wavFile), 0)
         }
     }
 
@@ -179,7 +249,7 @@ class MainActivity : ComponentActivity() {
         tts?.stop()
     }
 
-    private fun speakText(text: String) {
+    private fun speakText(text: String, explicitLangCode: String? = null) {
         if (text.isBlank()) {
             lastAudioLog = "Texto TTS vacío (nada que leer)"
             Toast.makeText(this, "No hay texto legible ni archivo de audio en caché.", Toast.LENGTH_SHORT).show()
@@ -191,13 +261,17 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        val hasJapanese = text.any { it in '\u3040'..'\u30FF' || it in '\u4E00'..'\u9FAF' }
-        val hasSpanishAccents = text.any { it in "áéíóúñüÁÉÍÓÚÑÜ¿¡" }
-        val asciiLetters = text.count { it in 'a'..'z' || it in 'A'..'Z' }
-        val locale = when {
-            hasJapanese -> Locale.JAPANESE
-            !hasSpanishAccents && asciiLetters >= 2 -> Locale.US
-            else -> Locale.forLanguageTag("es-ES")
+        val locale = if (!explicitLangCode.isNullOrBlank()) {
+            Locale.forLanguageTag(explicitLangCode)
+        } else {
+            val hasJapanese = text.any { it in '\u3040'..'\u30FF' || it in '\u4E00'..'\u9FAF' }
+            val hasSpanishAccents = text.any { it in "áéíóúñüÁÉÍÓÚÑÜ¿¡" }
+            val asciiLetters = text.count { it in 'a'..'z' || it in 'A'..'Z' }
+            when {
+                hasJapanese -> Locale.JAPANESE
+                !hasSpanishAccents && asciiLetters >= 2 -> Locale.US
+                else -> Locale.forLanguageTag("es-ES")
+            }
         }
 
         var langRes = tts?.setLanguage(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED
@@ -221,22 +295,28 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AnkiDayReviewApp(
+    isAppDarkTheme: Boolean,
+    onToggleAppTheme: (Boolean) -> Unit,
     onPlayAudio: (List<String>, File?, String) -> Unit,
     onPlayInlineAudio: (String, List<String>, File, String) -> Unit,
+    onSpeakStory: (String, String?) -> Unit,
+    onPlayAiAudioFile: (File) -> Unit,
+    onStopAudio: () -> Unit,
     getAudioDiagnostics: () -> String
 ) {
     val context = LocalContext.current
-    val systemDark = isSystemInDarkTheme()
     val scope = rememberCoroutineScope()
 
     var ankiStatus by remember { mutableStateOf(AnkiDroidContract.detectAnkiDroid(context)) }
     var connectionMode by remember { mutableStateOf<String?>(null) } // "api" | "file"
     var apiCardsById by remember { mutableStateOf<Map<Long, AnkiDroidContract.CardContent>>(emptyMap()) }
+    var failedTodayCardIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     var sessionManager by remember { mutableStateOf<ReviewSessionManager?>(null) }
     var sessionRevision by remember { mutableIntStateOf(0) }
     var currentCardContent by remember { mutableStateOf<AnkiDroidContract.CardContent?>(null) }
     var isReviewing by remember { mutableStateOf(false) }
+    var isContextualReading by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var showAuditDialog by remember { mutableStateOf(false) }
     var activeDb by remember { mutableStateOf<SQLiteDatabase?>(null) }
@@ -250,18 +330,29 @@ fun AnkiDayReviewApp(
     var availableCount by remember { mutableStateOf<Int?>(null) }
     var sourceSummary by remember { mutableStateOf<String?>(null) }
     var apiErrorMsg by remember { mutableStateOf<String?>(null) }
-    var isDarkCardMode by remember { mutableStateOf(systemDark) }
+    var isDarkCardMode by remember { mutableStateOf(isAppDarkTheme) }
     var deckMenuExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isAppDarkTheme) {
+        isDarkCardMode = isAppDarkTheme
+    }
 
     fun getCardById(cardId: Long): AnkiDroidContract.CardContent? {
         return apiCardsById[cardId] ?: activeDb?.let {
-            AnkiDroidContract.getCardContent(it, cardId, deckNameMap)
+            AnkiDroidContract.getCardContent(
+                db = it,
+                cardId = cardId,
+                deckNameMap = deckNameMap,
+                failedToday = cardId in failedTodayCardIds
+            )
         }
     }
 
     fun reloadStudiedCardsFromDb(db: SQLiteDatabase, deckId: Long?, order: String, names: Map<Long, String> = deckNameMap) {
         val cutoffMs = AnkiDroidContract.calculateDayCutoffMs()
         val cardIds = AnkiDroidContract.getStudiedCardsToday(db, cutoffMs, order = order, deckId = deckId)
+        val failedIds = AnkiDroidContract.getFailedCardIdsToday(db, cutoffMs)
+        failedTodayCardIds = failedIds
         availableCount = cardIds.size
         apiCardsById = emptyMap()
         if (cardIds.isNotEmpty()) {
@@ -270,7 +361,7 @@ fun AnkiDayReviewApp(
             sessionRevision++
             val firstCid = mgr.getCurrentCardId()
             currentCardContent = if (firstCid != null) {
-                AnkiDroidContract.getCardContent(db, firstCid, names)
+                AnkiDroidContract.getCardContent(db, firstCid, names, failedToday = firstCid in failedIds)
             } else null
         } else {
             sessionManager = null
@@ -476,21 +567,44 @@ fun AnkiDayReviewApp(
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Encabezado + distintivo de seguridad
-        Text(
-            text = "Anki Day Review",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = "Repaso adicional seguro (Modo Solo Lectura • 0 cambios FSRS/SM-2)",
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 12.dp)
-        )
+        // Encabezado + selector de tema Twilight / Daylight
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Anki Day Review",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Solo Lectura • 0 cambios FSRS / SM-2",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            OutlinedButton(
+                onClick = { onToggleAppTheme(!isAppDarkTheme) },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (isAppDarkTheme) "☀️ Claro" else "🌙 Oscuro",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
 
-        if (!isReviewing) {
+        if (!isReviewing && !isContextualReading) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -501,9 +615,10 @@ fun AnkiDayReviewApp(
                 // Tarjeta 1: Conexión automática con AnkiDroid instalado
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        containerColor = MaterialTheme.colorScheme.surface
                     )
                 ) {
                     Column(
@@ -534,6 +649,7 @@ fun AnkiDayReviewApp(
                                 Button(
                                     onClick = { ankiPermissionLauncher.launch(AnkiDroidContract.ANKIDROID_PERMISSION) },
                                     enabled = !isLoading,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text("Conectar con AnkiDroid (Dar permiso)", fontWeight = FontWeight.Bold)
@@ -548,6 +664,7 @@ fun AnkiDayReviewApp(
                                 Button(
                                     onClick = { loadFromAnkiDroidApi(selectedDeckId, selectedOrder) },
                                     enabled = !isLoading,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     if (isLoading && connectionMode != "file") {
@@ -596,7 +713,9 @@ fun AnkiDayReviewApp(
                 if (connectionMode != null) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -689,21 +808,81 @@ fun AnkiDayReviewApp(
 
                             if (availableCount != null) {
                                 Spacer(modifier = Modifier.height(14.dp))
-                                Text(
-                                    text = "Tarjetas estudiadas hoy: $availableCount",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if ((availableCount ?: 0) > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.error
-                                )
+                                val count = availableCount ?: 0
+                                val milestoneBg = if (isAppDarkTheme) Color(0xFF1A1815) else Color(0xFFFFFBF4)
+                                val milestoneBorder = if (isAppDarkTheme) Color(0xFFF59E0B).copy(alpha = 0.30f) else Color(0xFFF59E0B).copy(alpha = 0.45f)
+                                val trackBg = if (isAppDarkTheme) Color(0xFF28241E) else Color(0xFFE7DFD3)
+                                val progressFraction = if (count > 0) (count.toFloat() / maxOf(20, count)).coerceIn(0.15f, 1f) else 0f
 
-                                if ((availableCount ?: 0) > 0) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, milestoneBorder),
+                                    colors = CardDefaults.cardColors(containerColor = milestoneBg)
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Sesión de hoy",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.secondary
+                                            )
+                                            Text(
+                                                text = if (count > 0) "FSRS Protegido" else "Sin tarjetas hoy",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (count > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "$count tarjetas estudiadas hoy",
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(8.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(trackBg)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(progressFraction)
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(Color(0xFFEA6A12))
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (count > 0) {
                                     Spacer(modifier = Modifier.height(12.dp))
                                     Button(
                                         onClick = { isReviewing = true },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA6A12)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text("Repasar tarjetas de hoy", fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { isContextualReading = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("📖 Lectura contextual con tus palabras", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -711,10 +890,22 @@ fun AnkiDayReviewApp(
                     }
                 }
 
+                // Acceso directo a Lectura Contextual e Historial Offline desde el inicio
+                OutlinedButton(
+                    onClick = { isContextualReading = true },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("📖 Lectura contextual / Historial offline", fontWeight = FontWeight.SemiBold)
+                }
+
                 // Tarjeta 2: Caché local de imágenes y audios .mp3 + apertura manual opcional
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -736,6 +927,8 @@ fun AnkiDayReviewApp(
                         OutlinedButton(
                             onClick = { mediaFolderPickerLauncher.launch(null as Uri?) },
                             enabled = !isLoading,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("📁 Importar carpeta de medios (collection.media)")
@@ -746,6 +939,8 @@ fun AnkiDayReviewApp(
                         OutlinedButton(
                             onClick = { mediaPackagePickerLauncher.launch(arrayOf("*/*")) },
                             enabled = !isLoading,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("📦 Importar medios de .colpkg / .apkg (heredado)")
@@ -773,6 +968,22 @@ fun AnkiDayReviewApp(
                         .padding(top = 4.dp, bottom = 8.dp)
                 )
             }
+        } else if (isContextualReading) {
+            val sessionCards = remember(sessionRevision, sessionManager, apiCardsById, activeDb) {
+                val ids = sessionManager?.cardIds.orEmpty()
+                ids.mapNotNull { getCardById(it) }
+            }
+            ContextualReadingScreen(
+                cards = sessionCards,
+                isDarkTheme = isAppDarkTheme,
+                onBack = {
+                    onStopAudio()
+                    isContextualReading = false
+                },
+                onSpeakText = onSpeakStory,
+                onPlayAiAudioFile = onPlayAiAudioFile,
+                onStopAudio = onStopAudio
+            )
         } else {
             // Leer sessionRevision asegura recomposición inmediata tras cada transición del SessionManager
             val rev = sessionRevision
@@ -961,7 +1172,8 @@ fun AnkiDayReviewApp(
                                 manager.revealAnswer()
                                 sessionRevision++
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA6A12)),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Mostrar respuesta", color = Color.White, fontWeight = FontWeight.Bold)
@@ -979,7 +1191,8 @@ fun AnkiDayReviewApp(
                                     isReviewing = false
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
@@ -1085,8 +1298,8 @@ fun buildCardHtmlDocument(
     darkMode: Boolean
 ): String {
     val nightCls = if (darkMode) "nightMode" else ""
-    val bg = if (darkMode) "#1F2937" else "#FFFFFF"
-    val fg = if (darkMode) "#F3F4F6" else "#111827"
+    val bg = if (darkMode) "#15181F" else "#FFFFFF"
+    val fg = if (darkMode) "#F2F4F7" else "#111418"
 
     // Si el HTML viene completo desde AnkiDroid ContentProvider, extraer sus <style> y <body>
     val styleRegex = Regex("""<style\b[^>]*>(.*?)</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -1147,11 +1360,11 @@ fun buildCardHtmlDocument(
                     width: 85%;
                 }
                 .cloze-blank {
-                    color: #60A5FA;
+                    color: #EA6A12;
                     font-weight: bold;
                 }
                 .cloze-revealed {
-                    color: #34D399;
+                    color: #10B981;
                     font-weight: bold;
                     text-decoration: underline;
                 }
@@ -1167,3 +1380,731 @@ fun buildCardHtmlDocument(
         </html>
     """.trimIndent()
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ColumnScope.ContextualReadingScreen(
+    cards: List<AnkiDroidContract.CardContent>,
+    isDarkTheme: Boolean,
+    onBack: () -> Unit,
+    onSpeakText: (String, String?) -> Unit,
+    onPlayAiAudioFile: (File) -> Unit,
+    onStopAudio: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("anki_day_review_prefs", Context.MODE_PRIVATE) }
+
+    val extraction = remember(cards) {
+        ContextualStoryService.extractVocabularyFromCards(cards)
+    }
+
+    var candidates by remember(extraction) { mutableStateOf(extraction.candidates) }
+    var customWordText by remember { mutableStateOf("") }
+    var showDiscarded by remember { mutableStateOf(false) }
+
+    var selectedTheme by remember { mutableStateOf("photography") }
+    var customTopic by remember { mutableStateOf("") }
+    var selectedLevel by remember { mutableStateOf("B1-B2") }
+    var selectedStyle by remember { mutableStateOf("story") }
+
+    var showServerSettings by remember { mutableStateOf(false) }
+    var serverUrl by remember {
+        mutableStateOf(
+            prefs.getString("story_backend_url", ContextualStoryService.DEFAULT_BACKEND_URL)
+                ?: ContextualStoryService.DEFAULT_BACKEND_URL
+        )
+    }
+    var serverStatusText by remember { mutableStateOf<String?>(null) }
+
+    var screenMode by remember { mutableStateOf("compose") } // "compose" | "history"
+    var historyList by remember { mutableStateOf(ContextualStoryService.loadReadingHistory(context)) }
+
+    var isGenerating by remember { mutableStateOf(false) }
+    var isLoadingAiAudio by remember { mutableStateOf(false) }
+    var generateError by remember { mutableStateOf<String?>(null) }
+    var generatedStory by remember { mutableStateOf<ContextualStoryService.GeneratedStory?>(null) }
+    var showTranslation by remember { mutableStateOf(false) }
+    var isClozeMode by remember { mutableStateOf(false) }
+    var revealedBlanks by remember { mutableStateOf<Set<Int>>(emptySet()) }
+
+    val selectedWords = remember(candidates) {
+        candidates.filter { it.checked }.map { it.word }
+    }
+    val recommendedIds = remember(candidates) {
+        ContextualStoryService.computeRecommendedBatchIds(candidates, 12)
+    }
+    val failedCount = remember(candidates) {
+        candidates.count { it.failedToday }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TextButton(onClick = onBack) {
+            Text("◀ Volver", fontWeight = FontWeight.SemiBold)
+        }
+        Text(
+            text = "Lectura (${selectedWords.size})",
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp
+        )
+        TextButton(onClick = { showServerSettings = !showServerSettings }) {
+            Text(if (showServerSettings) "Ocultar URL" else "Servidor", fontSize = 12.sp)
+        }
+    }
+
+    // Pestañas rápidas: Crear lectura / Historial offline
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FilterChip(
+            selected = screenMode == "compose",
+            onClick = { screenMode = "compose" },
+            label = { Text("Crear y leer", fontSize = 12.sp) },
+            modifier = Modifier.weight(1f)
+        )
+        FilterChip(
+            selected = screenMode == "history",
+            onClick = {
+                historyList = ContextualStoryService.loadReadingHistory(context)
+                screenMode = "history"
+            },
+            label = { Text("Historial offline (${historyList.size})", fontSize = 12.sp) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (showServerSettings) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("URL del servicio de lectura", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = serverUrl,
+                        onValueChange = {
+                            serverUrl = it
+                            prefs.edit().putString("story_backend_url", it).apply()
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                serverStatusText = "Comprobando..."
+                                scope.launch {
+                                    val (_, msg) = withContext(Dispatchers.IO) {
+                                        ContextualStoryService.checkServerHealthDetailed(serverUrl)
+                                    }
+                                    serverStatusText = msg
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("Comprobar conexión", fontSize = 11.sp)
+                        }
+                    }
+                    if (serverStatusText != null) {
+                        Text(
+                            text = serverStatusText!!,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        if (screenMode == "history") {
+            if (historyList.isEmpty()) {
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                    Text(
+                        text = "Aún no tienes lecturas guardadas. Cuando generes una con internet, quedará guardada aquí para leerla y escucharla con TTS sin conexión.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            } else {
+                historyList.forEach { entry ->
+                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "${entry.story.resolvedThemeLabel} • ${entry.story.languageCode} • ${entry.story.level}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = entry.story.title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = entry.story.plainText.take(120) + if (entry.story.plainText.length > 120) "..." else "",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onStopAudio()
+                                        generatedStory = entry.story
+                                        showTranslation = false
+                                        isClozeMode = false
+                                        revealedBlanks = emptySet()
+                                        screenMode = "compose"
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Abrir offline", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        historyList = ContextualStoryService.toggleFavoriteReading(context, entry.id)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(if (entry.isFavorite) "★ Favorita" else "☆ Favorita", fontSize = 11.sp)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        historyList = ContextualStoryService.deleteReadingFromHistory(context, entry.id)
+                                    }
+                                ) {
+                                    Text("Borrar", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Tarjeta de palabras extraídas, lote recomendado y filtro automático
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Palabras seleccionadas (${selectedWords.size}/${candidates.size})",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+
+                    if (candidates.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    candidates = candidates.map { it.copy(checked = it.id in recommendedIds) }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) { Text("Lote (${recommendedIds.size})", fontSize = 11.sp) }
+
+                            if (failedCount > 0) {
+                                OutlinedButton(
+                                    onClick = {
+                                        candidates = candidates.map { it.copy(checked = it.failedToday) }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text("Falladas ($failedCount)", fontSize = 11.sp) }
+                            }
+
+                            TextButton(
+                                onClick = { candidates = candidates.map { it.copy(checked = true) } },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) { Text("Todas", fontSize = 11.sp) }
+
+                            TextButton(
+                                onClick = { candidates = candidates.map { it.copy(checked = false) } },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) { Text("Ninguna", fontSize = 11.sp) }
+                        }
+                    }
+
+                    if (extraction.discarded.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { showDiscarded = !showDiscarded },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "${extraction.discarded.size} tarjeta(s) sin texto descartada(s) " +
+                                    if (showDiscarded) "▲" else "▼",
+                                fontSize = 11.sp
+                            )
+                        }
+                        if (showDiscarded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                extraction.discarded.forEach { d ->
+                                    Text(
+                                        text = "• ${d.reason} (${d.deckName}): ${d.preview}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (candidates.isEmpty()) {
+                        Text(
+                            text = "No se detectaron tarjetas con texto válido hoy (las tarjetas de solo imagen fueron descartadas). Puedes añadir palabras abajo.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        candidates.forEach { item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = item.checked,
+                                    onCheckedChange = { isChecked ->
+                                        candidates = candidates.map {
+                                            if (it.id == item.id) it.copy(checked = isChecked) else it
+                                        }
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (item.failedToday) "${item.word}  (Refuerzo)" else item.word,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        item.deckName,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = customWordText,
+                            onValueChange = { customWordText = it },
+                            placeholder = { Text("Añadir palabra...", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val trimmed = customWordText.trim().take(72)
+                                if (trimmed.any { Character.isLetter(it.code) }) {
+                                    if (candidates.none { it.word.equals(trimmed, ignoreCase = true) }) {
+                                        candidates = candidates + ContextualStoryService.WordCandidate(
+                                            id = "custom-${System.currentTimeMillis()}",
+                                            cardId = -1L,
+                                            word = trimmed,
+                                            deckName = "Añadida manualmente",
+                                            checked = true,
+                                            isCustom = true,
+                                            script = ContextualStoryService.detectWordScript(trimmed)
+                                        )
+                                    }
+                                    customWordText = ""
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text("+ Añadir", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            // Selector de temáticas, nivel y formato
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Nivel y formato", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ContextualStoryService.LEVEL_OPTIONS.forEach { lvl ->
+                            FilterChip(
+                                selected = selectedLevel == lvl,
+                                onClick = { selectedLevel = lvl },
+                                label = { Text(lvl, fontSize = 11.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ContextualStoryService.STYLE_OPTIONS.forEach { (key, label) ->
+                            FilterChip(
+                                selected = selectedStyle == key,
+                                onClick = { selectedStyle = key },
+                                label = { Text(label, fontSize = 12.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    Text("Elige una temática", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    ContextualStoryService.THEME_OPTIONS.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { (key, label) ->
+                                FilterChip(
+                                    selected = selectedTheme == key,
+                                    onClick = { selectedTheme = key },
+                                    label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    if (selectedTheme == "custom") {
+                        OutlinedTextField(
+                            value = customTopic,
+                            onValueChange = { customTopic = it },
+                            placeholder = { Text("Ej. Cocina japonesa, astronomía...", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            if (selectedWords.isNotEmpty() && !isGenerating) {
+                                if (selectedTheme == "custom" && customTopic.isBlank()) {
+                                    generateError = "Escribe un tema libre antes de generar."
+                                    return@Button
+                                }
+                                onStopAudio()
+                                isGenerating = true
+                                generateError = null
+                                showTranslation = false
+                                isClozeMode = false
+                                revealedBlanks = emptySet()
+                                scope.launch {
+                                    try {
+                                        val result = withContext(Dispatchers.IO) {
+                                            ContextualStoryService.generateStory(
+                                                backendBaseUrl = serverUrl,
+                                                words = selectedWords,
+                                                theme = selectedTheme,
+                                                level = selectedLevel,
+                                                style = selectedStyle,
+                                                customTopic = customTopic
+                                            )
+                                        }
+                                        generatedStory = result
+                                        historyList = ContextualStoryService.saveReadingToHistory(context, result)
+                                    } catch (e: Exception) {
+                                        generateError = e.message ?: "No se pudo conectar con el servidor."
+                                    } finally {
+                                        isGenerating = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = selectedWords.isNotEmpty() && !isGenerating,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA6A12)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isGenerating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Generando lectura...", color = Color.White, fontWeight = FontWeight.Bold)
+                        } else {
+                            Text(
+                                "Generar texto (${selectedWords.size})",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (generateError != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                ) {
+                    Text(
+                        text = generateError!!,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            generatedStory?.let { story ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "${story.resolvedThemeLabel} • ${story.languageCode} • ${story.level} • ${story.usedWords.size} palabra(s)",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = story.title,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        // Controles duales de audio: Voz natural IA + TTS del dispositivo (offline)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (!isLoadingAiAudio) {
+                                        isLoadingAiAudio = true
+                                        generateError = null
+                                        scope.launch {
+                                            try {
+                                                val wav = withContext(Dispatchers.IO) {
+                                                    ContextualStoryService.downloadStoryTtsAudio(
+                                                        context = context,
+                                                        backendBaseUrl = serverUrl,
+                                                        text = story.plainText,
+                                                        languageCode = story.languageCode
+                                                    )
+                                                }
+                                                onPlayAiAudioFile(wav)
+                                            } catch (e: Exception) {
+                                                generateError = e.message ?: "No se pudo obtener voz IA. Usa TTS del dispositivo."
+                                            } finally {
+                                                isLoadingAiAudio = false
+                                            }
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA6A12)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    if (isLoadingAiAudio) "Cargando..." else "🔊 Voz IA",
+                                    color = Color.White,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onSpeakText(story.plainText, story.languageCode) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("🗣️ TTS", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onStopAudio,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("⏹", fontSize = 12.sp)
+                            }
+                        }
+
+                        // Modo huecos Cloze
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = isClozeMode,
+                                onClick = {
+                                    isClozeMode = !isClozeMode
+                                    revealedBlanks = emptySet()
+                                },
+                                label = {
+                                    Text(
+                                        if (isClozeMode) "Salir de huecos Cloze" else "🧩 Modo huecos (Cloze)",
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            )
+                            if (isClozeMode) {
+                                TextButton(onClick = {
+                                    revealedBlanks = story.segments.indices.filter { story.segments[it].isTargetWord }.toSet()
+                                }) {
+                                    Text("Revelar todo", fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        val annotatedBody = remember(story, isClozeMode, revealedBlanks, isDarkTheme) {
+                            val clozeBg = if (isDarkTheme) Color(0xFF2B2214) else Color(0xFFFFEDD5)
+                            val clozeFg = if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFF9A3412)
+                            val wordBg = if (isDarkTheme) Color(0xFF3A2B11) else Color(0xFFFEF3C7)
+                            val wordFg = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
+
+                            buildAnnotatedString {
+                                story.segments.forEachIndexed { index, seg ->
+                                    if (seg.isTargetWord) {
+                                        if (isClozeMode && index !in revealedBlanks) {
+                                            withStyle(
+                                                SpanStyle(
+                                                    background = clozeBg,
+                                                    color = clozeFg,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            ) {
+                                                append(" [_____] ")
+                                            }
+                                        } else {
+                                            withStyle(
+                                                SpanStyle(
+                                                    background = wordBg,
+                                                    color = wordFg,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            ) {
+                                                append(seg.text)
+                                            }
+                                        }
+                                    } else {
+                                        append(seg.text)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = annotatedBody,
+                            fontSize = 15.sp,
+                            lineHeight = 24.sp
+                        )
+
+                        if (isClozeMode) {
+                            val hiddenIndices = story.segments.indices.filter {
+                                story.segments[it].isTargetWord && it !in revealedBlanks
+                            }
+                            if (hiddenIndices.isNotEmpty()) {
+                                Text(
+                                    text = "Toca una palabra para revelar su hueco:",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                hiddenIndices.chunked(2).forEach { pair ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        pair.forEach { idx ->
+                                            OutlinedButton(
+                                                onClick = { revealedBlanks = revealedBlanks + idx },
+                                                modifier = Modifier.weight(1f),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(story.segments[idx].text, fontSize = 12.sp, maxLines = 1)
+                                            }
+                                        }
+                                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { showTranslation = !showTranslation },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (showTranslation) "Ocultar traducción al español ▲" else "Ver traducción al español ▼",
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        if (showTranslation) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Traducción al español", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text(
+                                    text = story.translation.ifBlank { "No disponible." },
+                                    fontSize = 13.sp,
+                                    lineHeight = 20.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (story.glossary.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        "Vocabulario integrado (toca para escuchar):",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                    story.glossary.forEach { entry ->
+                                        OutlinedButton(
+                                            onClick = { onSpeakText(entry.word, story.languageCode) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = "🔊 ${entry.word} — ${entry.meaningEs}",
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+

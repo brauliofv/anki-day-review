@@ -2,5 +2,6 @@
   "rollover_hour": 4,
   "card_order": "chronological",
   "show_deck_name": true,
-  "sound_enabled": true
+  "sound_enabled": true,
+  "story_backend_url": "https://ais-pre-lokvzawaj3zsi7vxbuvw3c-197474785049.us-west2.run.app"
 }

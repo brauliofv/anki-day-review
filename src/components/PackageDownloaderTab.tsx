@@ -5,11 +5,13 @@ import JSZip from 'jszip';
 import initPyContent from '../../anki_day_review/__init__.py?raw';
 import logicPyContent from '../../anki_day_review/day_review_logic.py?raw';
 import uiDialogPyContent from '../../anki_day_review/ui_dialog.py?raw';
+import storyReadingPyContent from '../../anki_day_review/story_reading.py?raw';
 import manifestJsonContent from '../../anki_day_review/manifest.json?raw';
 import configJsonContent from '../../anki_day_review/config.json?raw';
 import configMdContent from '../../anki_day_review/config.md?raw';
 import mainActivityContent from '../../android_companion/app/src/main/java/com/ankidayreview/app/MainActivity.kt?raw';
 import ankiDroidContractContent from '../../android_companion/app/src/main/java/com/ankidayreview/app/AnkiDroidContract.kt?raw';
+import contextualStoryServiceContent from '../../android_companion/app/src/main/java/com/ankidayreview/app/ContextualStoryService.kt?raw';
 import ciWorkflowContent from '../../.github/workflows/ci.yml?raw';
 import testAnkiDayReviewContent from '../../tests/test_anki_day_review.py?raw';
 
@@ -42,6 +44,11 @@ export const PackageDownloaderTab: React.FC = () => {
       content: uiDialogPyContent,
     },
     {
+      path: 'anki_day_review/story_reading.py',
+      category: 'desktop',
+      content: storyReadingPyContent,
+    },
+    {
       path: 'anki_day_review/manifest.json',
       category: 'desktop',
       content: manifestJsonContent,
@@ -65,6 +72,11 @@ export const PackageDownloaderTab: React.FC = () => {
       path: 'android_companion/app/.../AnkiDroidContract.kt',
       category: 'android',
       content: ankiDroidContractContent,
+    },
+    {
+      path: 'android_companion/app/.../ContextualStoryService.kt',
+      category: 'android',
+      content: contextualStoryServiceContent,
     },
     {
       path: '.github/workflows/ci.yml',
@@ -130,17 +142,17 @@ Opción 2: O descomprime esta carpeta en ~/.local/share/Anki2/addons21/anki_day_
   return (
     <div className="space-y-6">
       {/* Banner de descarga directa */}
-      <div className="bg-gradient-to-r from-blue-700 to-indigo-800 rounded-xl p-6 text-white shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-gradient-to-br from-[#161922] via-[#15181f] to-[#1a1815] dark:from-[#1b1f28] dark:via-[#15181f] dark:to-[#211a13] rounded-2xl p-6 text-white shadow-md border border-slate-800/40 dark:border-amber-500/20 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <span className="text-xs uppercase font-bold tracking-wider text-blue-200 flex items-center gap-1.5">
+          <span className="text-xs uppercase font-bold tracking-wider text-amber-400 flex items-center gap-1.5">
             <Monitor className="h-4 w-4" />
             Paquete Listo para Anki Desktop (Linux / Win / Mac)
           </span>
-          <h2 className="text-xl font-bold mt-1">
+          <h2 className="text-xl font-bold mt-1 text-[#f2f4f7]">
             Instalación Gráfica Directa (Sin Terminal)
           </h2>
-          <p className="text-xs text-blue-100 mt-1 max-w-xl">
-            Descarga el archivo <code>.ankiaddon</code> para instalarlo directamente desde el menú <em>Herramientas → Complementos → Instalar desde archivo...</em> de Anki, o el <code>.zip</code> para extracción manual.
+          <p className="text-xs text-[#b5bcc9] mt-1 max-w-xl leading-relaxed">
+            Descarga el archivo <code className="text-amber-300">.ankiaddon</code> para instalarlo directamente desde el menú <em>Herramientas → Complementos → Instalar desde archivo...</em> de Anki, o el <code className="text-amber-300">.zip</code> para extracción manual.
           </p>
         </div>
 
@@ -148,7 +160,7 @@ Opción 2: O descomprime esta carpeta en ~/.local/share/Anki2/addons21/anki_day_
           <button
             onClick={() => handleDownload('ankiaddon')}
             disabled={isZipping}
-            className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-lg text-xs shadow-md flex items-center gap-2 cursor-pointer transition-all hover:scale-102"
+            className="px-5 py-2.5 bg-[#ea6a12] hover:bg-[#d45b0b] text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-2 cursor-pointer transition-all hover:scale-[1.02] disabled:opacity-60"
           >
             <Download className="h-4 w-4" />
             {isZipping ? 'Generando...' : 'Descargar .ankiaddon (1 Clic)'}
@@ -157,7 +169,7 @@ Opción 2: O descomprime esta carpeta en ~/.local/share/Anki2/addons21/anki_day_
           <button
             onClick={() => handleDownload('zip')}
             disabled={isZipping}
-            className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 font-semibold rounded-lg text-xs flex items-center gap-1.5 cursor-pointer transition-all"
+            className="px-4 py-2.5 bg-white/10 hover:bg-white/16 text-white border border-white/15 font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-all"
           >
             <Download className="h-3.5 w-3.5" />
             Descargar .zip
@@ -167,28 +179,28 @@ Opción 2: O descomprime esta carpeta en ~/.local/share/Anki2/addons21/anki_day_
 
       {/* Tarjeta explicativa: Instalación desde la UI de Anki y AnkiWeb */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center gap-2 text-blue-700 font-bold mb-2">
+        <div className="bg-white dark:bg-[#15181f] rounded-2xl border border-slate-200 dark:border-white/10 p-5 shadow-xs transition-colors">
+          <div className="flex items-center gap-2 text-[#ea6a12] dark:text-amber-400 font-bold mb-2">
             <Monitor className="h-4 w-4" />
             1. ¿Cómo instalarlo desde la ventana de Anki sin terminal?
           </div>
-          <ol className="list-decimal list-inside space-y-1.5 text-slate-600">
-            <li>Pulsa el botón verde <strong>«Descargar .ankiaddon (1 Clic)»</strong> arriba.</li>
+          <ol className="list-decimal list-inside space-y-1.5 text-slate-600 dark:text-[#c7ccd6]">
+            <li>Pulsa el botón naranja <strong>«Descargar .ankiaddon (1 Clic)»</strong> arriba.</li>
             <li>En Anki, ve a <strong>Herramientas → Complementos</strong>.</li>
             <li>Haz clic en el botón <strong>«Instalar desde archivo...»</strong> (abajo a la derecha).</li>
             <li>Selecciona el archivo descargado y pulsa Abrir.</li>
-            <li>Reinicia Anki. ¡Listo! Aparecerá en el menú y con atajo <kbd className="bg-slate-100 px-1 py-0.5 rounded border border-slate-300">Ctrl+Alt+R</kbd>.</li>
+            <li>Reinicia Anki. ¡Listo! Aparecerá en el menú y con atajo <kbd className="bg-slate-100 dark:bg-[#1b1f28] text-slate-800 dark:text-[#f2f4f7] px-1.5 py-0.5 rounded border border-slate-300 dark:border-white/15 font-mono">Ctrl+Alt+R</kbd>.</li>
           </ol>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center gap-2 text-emerald-700 font-bold mb-2">
+        <div className="bg-white dark:bg-[#15181f] rounded-2xl border border-slate-200 dark:border-white/10 p-5 shadow-xs transition-colors">
+          <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold mb-2">
             <Smartphone className="h-4 w-4" />
             2. ¿Y para AnkiDroid o AnkiWeb con código numérico?
           </div>
-          <ul className="space-y-1.5 text-slate-600">
+          <ul className="space-y-1.5 text-slate-600 dark:text-[#c7ccd6]">
             <li>
-              <strong>Para código numérico (AnkiWeb):</strong> Puedes subir este <code>.ankiaddon</code> a <a href="https://ankiweb.net/shared/addons/" target="_blank" rel="noreferrer" className="text-blue-600 underline font-semibold">ankiweb.net/shared/addons</a>. AnkiWeb te dará un código (ej. <code>123456789</code>) que cualquier usuario podrá escribir en «Descargar complementos».
+              <strong>Para código numérico (AnkiWeb):</strong> Puedes subir este <code>.ankiaddon</code> a <a href="https://ankiweb.net/shared/addons/" target="_blank" rel="noreferrer" className="text-[#ea6a12] dark:text-amber-400 underline font-semibold">ankiweb.net/shared/addons</a>. AnkiWeb te dará un código (ej. <code>123456789</code>) que cualquier usuario podrá escribir en «Descargar complementos».
             </li>
             <li>
               <strong>En AnkiDroid:</strong> No existe tienda de complementos en la app Android. Se instala como una app estándar descargando <strong><code>AnkiDayReview.apk</code></strong> desde <strong>GitHub Releases</strong> (o <strong>Actions → Artifacts</strong>) y tocándolo para instalar con 1 toque.
@@ -198,10 +210,10 @@ Opción 2: O descomprime esta carpeta en ~/.local/share/Anki2/addons21/anki_day_
       </div>
 
       {/* Explorador de código */}
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs grid grid-cols-1 md:grid-cols-3">
+      <div className="bg-white dark:bg-[#15181f] rounded-2xl border border-slate-200 dark:border-white/10 overflow-hidden shadow-xs grid grid-cols-1 md:grid-cols-3 transition-colors">
         {/* Lista de archivos */}
-        <div className="border-r border-slate-200 bg-slate-50/50 p-4">
-          <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">
+        <div className="border-b md:border-b-0 md:border-r border-slate-200 dark:border-white/10 bg-slate-50/60 dark:bg-[#1b1f28] p-4">
+          <h3 className="text-xs font-bold text-slate-700 dark:text-[#f2f4f7] uppercase tracking-wider mb-3">
             Archivos del Proyecto
           </h3>
           <div className="space-y-1">
@@ -209,13 +221,13 @@ Opción 2: O descomprime esta carpeta en ~/.local/share/Anki2/addons21/anki_day_
               <button
                 key={file.path}
                 onClick={() => setSelectedFileIndex(idx)}
-                className={`w-full text-left px-3 py-2 rounded-lg text-xs font-mono flex items-center gap-2 transition-all ${
+                className={`w-full text-left px-3 py-2 rounded-xl text-xs font-mono flex items-center gap-2 transition-all cursor-pointer ${
                   selectedFileIndex === idx
-                    ? 'bg-blue-100/70 text-blue-900 font-bold border border-blue-200'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-amber-50 dark:bg-[#ea6a12]/18 text-[#c2540a] dark:text-amber-300 font-bold border border-amber-200 dark:border-[#ea6a12]/40'
+                    : 'text-slate-600 dark:text-[#949ba8] hover:bg-slate-100 dark:hover:bg-white/6 hover:text-slate-900 dark:hover:text-[#f2f4f7] border border-transparent'
                 }`}
               >
-                <FileCode className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                <FileCode className={`h-3.5 w-3.5 shrink-0 ${selectedFileIndex === idx ? 'text-[#ea6a12] dark:text-amber-400' : 'text-slate-400 dark:text-[#6f7785]'}`} />
                 <span className="truncate">{file.path}</span>
               </button>
             ))}
@@ -223,15 +235,15 @@ Opción 2: O descomprime esta carpeta en ~/.local/share/Anki2/addons21/anki_day_
         </div>
 
         {/* Visor de código seleccionado */}
-        <div className="md:col-span-2 flex flex-col bg-slate-900 text-slate-100">
-          <div className="p-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+        <div className="md:col-span-2 flex flex-col bg-[#11141a] text-slate-100">
+          <div className="p-3 bg-[#0d0f12] border-b border-white/10 flex items-center justify-between">
             <span className="text-xs font-mono text-slate-300 flex items-center gap-2">
-              <FileText className="h-3.5 w-3.5 text-blue-400" />
+              <FileText className="h-3.5 w-3.5 text-amber-400" />
               {selectedFile.path}
             </span>
             <button
               onClick={() => handleCopyCode(selectedFile.content, selectedFile.path)}
-              className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-mono text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-[#1b1f28] hover:bg-[#252a36] border border-white/10 text-xs font-mono text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               {copiedFile === selectedFile.path ? (
                 <>

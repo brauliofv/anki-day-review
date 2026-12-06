@@ -243,9 +243,44 @@ export function getSampleDeck(): { cards: AnkiCard[]; revlog: RevlogRecord[] } {
       queue: 2,
       type: 2,
     },
+    {
+      id: 106,
+      nid: 6,
+      deckName: "4000 Essential English Words",
+      front: "patient",
+      pronunciation: "/ˈpeɪʃnt/",
+      audioText: "patient",
+      audioLabel: "04_0073.mp3",
+      definition: "Able to wait without becoming annoyed or anxious.",
+      example: "I had to be <b>patient</b> and wait until 5 o’clock to leave.",
+      back: "<strong>patient</strong> <span style='color:#10b981;'>/ˈpeɪʃnt/</span> (adjective)<br><br><strong>Definición:</strong> Paciente, tolerante.<br><br><strong>Ejemplo:</strong> <em>\"I had to be patient and wait until 5 o’clock to leave.\"</em>",
+      due: 112,
+      ivl: 10,
+      factor: 2500,
+      reps: 5,
+      lapses: 0,
+      queue: 2,
+      type: 2,
+    },
+    {
+      id: 107,
+      nid: 7,
+      deckName: "Visual Recall • Solo Imagen",
+      front: '<img src="04_0073.jpg" /> [sound:04_0073.mp3]',
+      audioLabel: "04_0073.mp3",
+      imageUrl: "04_0073.jpg",
+      back: '<img src="04_0073_diagram.jpg" />',
+      due: 98,
+      ivl: 5,
+      factor: 2450,
+      reps: 3,
+      lapses: 0,
+      queue: 2,
+      type: 2,
+    },
   ];
 
-  // Simulamos que hoy por la mañana se estudiaron las tarjetas 101, 102 y 103
+  // Simulamos que hoy por la mañana se estudiaron tarjetas con texto y una de solo imagen
   const revlog: RevlogRecord[] = [
     {
       id: dayStart + 2 * 3600 * 1000 + 15000, // 06:00 AM
@@ -286,6 +321,26 @@ export function getSampleDeck(): { cards: AnkiCard[]; revlog: RevlogRecord[] } {
       lastIvl: -60,
       factor: 2350,
       time: 3500,
+      type: 1,
+    },
+    {
+      id: dayStart + 2 * 3600 * 1000 + 900000,
+      cid: 106,
+      ease: 3,
+      ivl: 10,
+      lastIvl: 5,
+      factor: 2500,
+      time: 4300,
+      type: 1,
+    },
+    {
+      id: dayStart + 2 * 3600 * 1000 + 960000,
+      cid: 107,
+      ease: 3,
+      ivl: 5,
+      lastIvl: 2,
+      factor: 2450,
+      time: 2900,
       type: 1,
     },
     // Tarjeta estudiada AYER (antes del día actual) para verificar filtro

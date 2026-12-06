@@ -5,17 +5,16 @@ import {
   calculateDayCutoffMs,
   getStudiedCardsToday,
   renderClozeText,
-  computeIntegrityDigest,
   importLightweightDeck,
   parseApkgOrTextDeck,
 } from '../utils/dayReviewEngine';
+import type { ThemeMode } from '../App';
+import heroTwilightImg from '../assets/images/hero_twilight_study_1796590763145.jpg';
+import heroDaylightImg from '../assets/images/hero_daylight_study_1796590763682.jpg';
 import {
   Play,
-  RotateCcw,
   CheckCircle,
-  HelpCircle,
   Volume2,
-  Calendar,
   Clock,
   Sparkles,
   ArrowRight,
@@ -23,7 +22,6 @@ import {
   X,
   AlertCircle,
   Lock,
-  Layers,
   Check,
   Moon,
   Sun,
@@ -31,10 +29,9 @@ import {
   BookOpen,
   ThumbsUp,
   Meh,
-  Eye,
   FileText,
-  FileCode,
-  Info
+  Info,
+  Award,
 } from 'lucide-react';
 
 interface ReviewSimulatorProps {
@@ -45,6 +42,8 @@ interface ReviewSimulatorProps {
   rolloverHour: number;
   onRolloverHourChange: (hour: number) => void;
   onAuditSessionTriggered: () => void;
+  onOpenContextualReading?: () => void;
+  appTheme?: ThemeMode;
 }
 
 export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
@@ -55,18 +54,25 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
   rolloverHour,
   onRolloverHourChange,
   onAuditSessionTriggered,
+  onOpenContextualReading,
+  appTheme = 'dark',
 }) => {
-  const [currentTimeMs, setCurrentTimeMs] = useState<number>(() => Date.now());
+  const [currentTimeMs] = useState<number>(() => Date.now());
   const [isDayReviewOpen, setIsDayReviewOpen] = useState(false);
   const [reviewOrder, setReviewOrder] = useState<'chronological' | 'reverse' | 'random'>('chronological');
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   // Estado del repaso adicional (efímero en memoria)
   const [sessionIndex, setSessionIndex] = useState(0);
   const [isAnswerRevealed, setIsAnswerRevealed] = useState(false);
   const [audioPlayed, setAudioPlayed] = useState(false);
 
-  // Modo visual de Anki en el diálogo (Oscuro o Claro)
-  const [isDarkMode, setIsDarkMode] = useState(true);
+  // Modo visual de Anki en el diálogo (sincronizado con appTheme y conmutable aparte)
+  const [isDarkMode, setIsDarkMode] = useState(appTheme === 'dark');
+
+  useEffect(() => {
+    setIsDarkMode(appTheme === 'dark');
+  }, [appTheme]);
 
   // Autoevaluación mental puramente formativa (cero cambios a Anki)
   const [mentalFeedback, setMentalFeedback] = useState<Record<number, 'good' | 'hard'>>({});
@@ -88,12 +94,10 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
   const [selectedOfficialCardId, setSelectedOfficialCardId] = useState<number>(cards[0]?.id || 101);
   const [officialStudyMessage, setOfficialStudyMessage] = useState<string | null>(null);
 
-  // Cálculo del inicio del día de estudio
   const dayCutoffMs = useMemo(() => {
     return calculateDayCutoffMs(currentTimeMs, rolloverHour);
   }, [currentTimeMs, rolloverHour]);
 
-  // Lista de tarjetas estudiadas hoy
   const studiedCardIds = useMemo(() => {
     return getStudiedCardsToday(revlog, dayCutoffMs, reviewOrder);
   }, [revlog, dayCutoffMs, reviewOrder]);
@@ -104,8 +108,8 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
   }, [studiedCardIds, cards]);
 
   const currentReviewCard = studiedCards[sessionIndex] || null;
+  const deckCoveragePct = cards.length > 0 ? Math.min(100, Math.round((studiedCardIds.length / cards.length) * 100)) : 0;
 
-  // Manejo de teclado para el diálogo de repaso
   useEffect(() => {
     if (!isDayReviewOpen) return;
 
@@ -129,7 +133,6 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isDayReviewOpen, isAnswerRevealed, sessionIndex, studiedCards.length]);
 
-  // Reproductor de pronunciación y audio con síntesis de voz Web API
   const speakText = (text: string) => {
     if (typeof window === 'undefined' || !window.speechSynthesis) {
       setAudioPlayed(true);
@@ -194,7 +197,6 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
     }
   };
 
-  // Manejo de carga de archivo (.apkg o .txt / .tsv)
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -206,19 +208,18 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
       setUploadedFileInfo({
         name: file.name,
         count: result.count,
-        format: result.format
+        format: result.format,
       });
       setUploadedNotice(result.userNotice || null);
       setParsedCardsFromUpload(result.cards);
       setCustomDeckName(result.deckName);
     } catch (err) {
-      console.error("Error al procesar archivo:", err);
+      console.error('Error al procesar archivo:', err);
     } finally {
       setIsProcessingFile(false);
     }
   };
 
-  // Aplicar las tarjetas procesadas desde archivo
   const applyUploadedCards = () => {
     if (!parsedCardsFromUpload || parsedCardsFromUpload.length === 0) return;
 
@@ -239,11 +240,12 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
 
     onRevlogChange([...newRevlogEntries, ...revlog]);
     setIsDeckModalOpen(false);
-    setOfficialStudyMessage(`¡Se cargaron ${parsedCardsFromUpload.length} tarjetas de "${customDeckName}" (${uploadedFileInfo?.format}) y ya están listas para repasar hoy!`);
+    setOfficialStudyMessage(
+      `Se cargaron ${parsedCardsFromUpload.length} tarjetas de "${customDeckName}" (${uploadedFileInfo?.format}).`
+    );
     setTimeout(() => setOfficialStudyMessage(null), 5000);
   };
 
-  // Importar desde texto pegado
   const handleImportCustomDeck = () => {
     const imported = importLightweightDeck(customDeckText, customDeckName);
     if (imported.length === 0) return;
@@ -265,11 +267,10 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
 
     onRevlogChange([...newRevlogEntries, ...revlog]);
     setIsDeckModalOpen(false);
-    setOfficialStudyMessage(`¡Se cargaron ${imported.length} tarjetas de "${customDeckName}" y ya están listas para repasar hoy!`);
+    setOfficialStudyMessage(`Se cargaron ${imported.length} tarjetas de "${customDeckName}" para hoy.`);
     setTimeout(() => setOfficialStudyMessage(null), 5000);
   };
 
-  // Simular estudio oficial de Anki (agrega a revlog y actualiza programación)
   const handleSimulateOfficialReview = (ease: number) => {
     const card = cards.find((c) => c.id === selectedOfficialCardId);
     if (!card) return;
@@ -306,72 +307,186 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
     onRevlogChange([newRevlogEntry, ...revlog]);
     onCardsChange(updatedCards);
 
-    setOfficialStudyMessage(`¡Estudiada oficialmente con "${easeLabels[ease as keyof typeof easeLabels]}"! Ahora aparece en el conjunto diario.`);
+    setOfficialStudyMessage(
+      `Registrada en Anki con "${easeLabels[ease as keyof typeof easeLabels]}" y disponible para repaso adicional.`
+    );
     setTimeout(() => setOfficialStudyMessage(null), 4000);
   };
 
   const formattedCutoff = useMemo(() => {
     const d = new Date(dayCutoffMs);
-    return `${d.toLocaleDateString()} a las ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return `${d.toLocaleDateString()} · ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }, [dayCutoffMs]);
 
+  const activeHeroSrc = appTheme === 'dark' ? heroTwilightImg : heroDaylightImg;
+
   return (
-    <div className="space-y-6">
-      {/* Barra de control de tiempo y corte de día */}
-      <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-          <div>
-            <span className="text-xs font-semibold text-blue-600 uppercase tracking-wider flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5" />
-              Determinación del Día de Estudio de Anki
-            </span>
-            <h2 className="text-lg font-bold text-slate-900 mt-0.5">
-              Control de Rollover & Conjunto Diario
-            </h2>
-            <p className="text-xs text-slate-500 mt-1 max-w-2xl">
-              Anki fija el inicio del día a la hora de <strong>rollover</strong> (por defecto 04:00 AM). Las tarjetas estudiadas después de esta hora forman el conjunto disponible para repasos adicionales seguros.
+    <div className="space-y-6 animate-panel-enter">
+      {/* Cabecera atmosférica inspirada en la referencia (versión oscura y versión clara) */}
+      <section className="relative overflow-hidden rounded-3xl border border-slate-200 dark:border-white/10 bg-[#eef2f6] dark:bg-[#12161f]">
+        {!heroImgFailed ? (
+          <img
+            src={activeHeroSrc}
+            alt="Estudio de repaso diario"
+            referrerPolicy="no-referrer"
+            onError={() => setHeroImgFailed(true)}
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        ) : (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-br from-amber-100 via-slate-100 to-slate-200 dark:from-[#1b2232] dark:via-[#12161f] dark:to-[#0d0f12]"
+          />
+        )}
+
+        {/* Scrim de contraste medido (>= 4.5:1) */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-white/95 via-white/85 to-white/60 dark:from-[#0d0f12]/92 dark:via-[#0d0f12]/80 dark:to-[#0d0f12]/55"
+        />
+
+        <div className="relative z-10 p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          <div className="lg:col-span-7 space-y-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-[#cbd2dc]">
+              <span className="font-medium text-[#d45b0b] dark:text-[#fbbf24]">
+                Modo solo lectura
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">Corte {String(rolloverHour).padStart(2, '0')}:00</span>
+              <span aria-hidden="true">·</span>
+              <span>0 cambios a FSRS/SM-2</span>
+            </div>
+
+            <h1
+              className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-[#f8fafc] leading-tight max-w-xl"
+              style={{ textWrap: 'balance' }}
+            >
+              Repasa tus tarjetas de hoy sin alterar Anki
+            </h1>
+
+            <p className="text-sm text-slate-700 dark:text-[#cbd2dc] max-w-xl leading-relaxed">
+              Recupera automáticamente lo estudiado después del corte diario de Anki, repasa sin afectar tus intervalos y transforma tus palabras en lecturas guiadas.
             </p>
-          </div>
 
-          {/* Acciones principales: Cargar mazo y Repasar */}
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={() => setIsDeckModalOpen(true)}
-              className="px-3.5 py-2.5 rounded-lg border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-            >
-              <UploadCloud className="h-3.5 w-3.5 text-blue-600" />
-              Cargar Mazo (.apkg / .txt)
-            </button>
-
-            <button
-              onClick={handleStartReview}
-              disabled={studiedCardIds.length === 0}
-              className={`px-5 py-2.5 rounded-lg font-semibold text-sm flex items-center gap-2 shadow-xs transition-all ${
-                studiedCardIds.length > 0
-                  ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer hover:shadow-md'
-                  : 'bg-slate-100 text-slate-400 cursor-not-allowed'
-              }`}
-            >
-              <Play className="h-4 w-4 fill-current" />
-              Repasar tarjetas de hoy
-              <span
-                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                  studiedCardIds.length > 0 ? 'bg-blue-800 text-white' : 'bg-slate-200 text-slate-500'
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={handleStartReview}
+                disabled={studiedCardIds.length === 0}
+                className={`px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2 transition-all whitespace-nowrap ${
+                  studiedCardIds.length > 0
+                    ? 'bg-[#ea6a12] hover:bg-[#d45b0b] text-white cursor-pointer shadow-sm'
+                    : 'bg-slate-200 dark:bg-white/10 text-slate-500 dark:text-slate-500 cursor-not-allowed'
                 }`}
               >
-                {studiedCardIds.length}
-              </span>
-            </button>
+                <Play className="h-4 w-4 fill-current" />
+                Repasar hoy ({studiedCardIds.length})
+              </button>
+
+              {onOpenContextualReading && (
+                <button
+                  type="button"
+                  onClick={onOpenContextualReading}
+                  disabled={studiedCardIds.length === 0}
+                  className={`px-4 py-2.5 rounded-xl font-semibold text-xs flex items-center gap-2 transition-all whitespace-nowrap ${
+                    studiedCardIds.length > 0
+                      ? 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-gradient-to-r dark:from-[#e6faf5] dark:to-white dark:text-[#0d0f12] dark:hover:opacity-95 cursor-pointer'
+                      : 'bg-slate-200 dark:bg-white/10 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  Generar lectura
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setIsDeckModalOpen(true)}
+                className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-white/20 text-slate-800 dark:text-[#f2f4f7] bg-white/80 dark:bg-[#171b23]/80 hover:bg-white dark:hover:bg-[#1f2430] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <UploadCloud className="h-3.5 w-3.5 text-[#ea6a12] dark:text-[#fb923c]" />
+                Cargar mazo (.apkg / .txt)
+              </button>
+            </div>
+          </div>
+
+          {/* Tarjeta de progreso de sesión (inspirada en la tarjeta de hitos Gold de la referencia) */}
+          <div className="lg:col-span-5">
+            <div className="rounded-2xl border border-amber-300/60 dark:border-[#f59e0b]/25 bg-[#fffdf8]/95 dark:bg-[#1a1815]/92 backdrop-blur-md p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-amber-800 dark:text-[#fbbf24]">
+                  <Award className="h-4 w-4" />
+                  Conjunto diario activo
+                </span>
+                <span className="text-slate-500 dark:text-[#949ba8] font-mono tabular-nums">
+                  Rollover {String(rolloverHour).padStart(2, '0')}:00
+                </span>
+              </div>
+
+              <div className="flex items-baseline justify-between gap-4">
+                <div>
+                  <span className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white font-mono tabular-nums">
+                    {studiedCardIds.length}
+                  </span>
+                  <span className="ml-1.5 text-xs text-slate-600 dark:text-[#949ba8]">
+                    tarjetas listas hoy
+                  </span>
+                </div>
+                <span className="text-xs text-slate-600 dark:text-[#cbd2dc] font-mono tabular-nums">
+                  {cards.length} en el mazo
+                </span>
+              </div>
+
+              <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#ea6a12] to-[#fbbf24] transition-all duration-300"
+                  style={{ width: `${deckCoveragePct}%` }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
+                <div className="rounded-xl border border-slate-200/80 dark:border-white/8 bg-white/80 dark:bg-[#22252e]/85 px-3 py-2">
+                  <span className="block text-[11px] text-slate-500 dark:text-[#949ba8]">Estado</span>
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                    Óptimo · Protegido
+                  </span>
+                </div>
+                <div className="rounded-xl border border-slate-200/80 dark:border-white/8 bg-white/80 dark:bg-[#22252e]/85 px-3 py-2">
+                  <span className="block text-[11px] text-slate-500 dark:text-[#949ba8]">Orden</span>
+                  <span className="font-semibold text-slate-900 dark:text-[#f2f4f7]">
+                    {reviewOrder === 'chronological'
+                      ? 'Cronológico'
+                      : reviewOrder === 'reverse'
+                      ? 'Inverso'
+                      : 'Aleatorio'}
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
+      </section>
 
-        {/* Ajustes interactivos de hora y rollover */}
+      {/* Parámetros del corte diario */}
+      <div className="bg-white dark:bg-[#15181f] rounded-2xl border border-slate-200 dark:border-white/10 p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-white/8">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-[#ea6a12] dark:text-[#fb923c]" />
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-[#f2f4f7]">
+              Configuración de corte diario y orden de sesión
+            </h2>
+          </div>
+          <span className="text-xs text-slate-500 dark:text-[#949ba8]">
+            Inicio del día actual: <strong className="font-mono tabular-nums text-slate-800 dark:text-[#f2f4f7]">{formattedCutoff}</strong>
+          </span>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 text-xs">
-          <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-            <div className="flex justify-between items-center mb-1">
-              <span className="font-semibold text-slate-700">Hora de Rollover (Anki):</span>
-              <span className="font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded">
-                {String(rolloverHour).padStart(2, '0')}:00 AM
+          <div className="bg-slate-50 dark:bg-[#1b1f28] rounded-xl p-3.5 border border-slate-200/80 dark:border-white/8">
+            <div className="flex justify-between items-center mb-1.5">
+              <span className="font-semibold text-slate-700 dark:text-[#d0d5dd]">Hora de Rollover</span>
+              <span className="font-mono tabular-nums font-bold text-[#d45b0b] dark:text-[#fb923c]">
+                {String(rolloverHour).padStart(2, '0')}:00
               </span>
             </div>
             <input
@@ -380,193 +495,197 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
               max="23"
               value={rolloverHour}
               onChange={(e) => onRolloverHourChange(parseInt(e.target.value, 10))}
-              className="w-full accent-blue-600 cursor-pointer"
+              className="w-full accent-[#ea6a12] cursor-pointer"
             />
-            <p className="text-[11px] text-slate-500 mt-1">
-              Ajuste idéntico a Preferencias de Anki: &quot;Próximo día a las {rolloverHour}:00&quot;
+            <p className="text-[11px] text-slate-500 dark:text-[#949ba8] mt-1">
+              Equivalente a Preferencias de Anki: próximo día a las {rolloverHour}:00.
             </p>
           </div>
 
-          <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-            <span className="font-semibold text-slate-700 block mb-1">Corte de estudio actual:</span>
-            <div className="font-mono text-slate-900 bg-white px-2.5 py-1 rounded border border-slate-200 text-xs font-semibold">
+          <div className="bg-slate-50 dark:bg-[#1b1f28] rounded-xl p-3.5 border border-slate-200/80 dark:border-white/8">
+            <span className="font-semibold text-slate-700 dark:text-[#d0d5dd] block mb-1.5">
+              Marca temporal de corte
+            </span>
+            <div className="font-mono tabular-nums text-slate-900 dark:text-[#f2f4f7] bg-white dark:bg-[#12151b] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs font-semibold">
               {formattedCutoff}
             </div>
-            <p className="text-[11px] text-slate-500 mt-1">
-              Solo las tarjetas estudiadas a partir de esta marca entran en el repaso de hoy.
+            <p className="text-[11px] text-slate-500 dark:text-[#949ba8] mt-1">
+              Incluye revisiones desde esta hora en adelante.
             </p>
           </div>
 
-          <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-            <span className="font-semibold text-slate-700 block mb-1">Orden de presentación:</span>
-            <div className="flex gap-1.5">
+          <div className="bg-slate-50 dark:bg-[#1b1f28] rounded-xl p-3.5 border border-slate-200/80 dark:border-white/8">
+            <span className="font-semibold text-slate-700 dark:text-[#d0d5dd] block mb-1.5">
+              Orden de repaso
+            </span>
+            <div className="flex gap-1 p-1 bg-slate-200/70 dark:bg-[#12151b] rounded-lg">
               {(['chronological', 'reverse', 'random'] as const).map((mode) => (
                 <button
                   key={mode}
+                  type="button"
                   onClick={() => setReviewOrder(mode)}
-                  className={`flex-1 py-1 px-1.5 rounded text-[11px] font-medium border text-center ${
+                  className={`flex-1 py-1.5 px-2 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     reviewOrder === mode
-                      ? 'bg-blue-600 text-white border-blue-600 font-semibold'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      ? 'bg-[#ea6a12] text-white font-semibold'
+                      : 'text-slate-600 dark:text-[#949ba8] hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {mode === 'chronological' ? 'Cronológico' : mode === 'reverse' ? 'Inverso' : 'Aleatorio'}
                 </button>
               ))}
             </div>
-            <p className="text-[11px] text-slate-500 mt-1">
-              Tarjetas únicas estudiadas hoy: <strong>{studiedCardIds.length}</strong>
+            <p className="text-[11px] text-slate-500 dark:text-[#949ba8] mt-1">
+              Tarjetas únicas hoy: <strong className="font-mono tabular-nums text-slate-800 dark:text-[#f2f4f7]">{studiedCardIds.length}</strong>
             </p>
           </div>
         </div>
       </div>
 
-      {/* Panel de simulación de estudio oficial vs Anki Day Review */}
+      {/* Dos zonas: Simulador oficial de Anki vs Conjunto seguro */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Columna Izquierda: Simular sesión oficial en Anki */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-            <div>
-              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                Sesión Oficial de Anki
-              </span>
-              <h3 className="text-base font-bold text-slate-900">
-                1. Simular estudio normal en Anki
-              </h3>
+        {/* Columna Izquierda: Simular sesión oficial */}
+        <div className="bg-white dark:bg-[#15181f] rounded-2xl border border-slate-200 dark:border-white/10 p-5 flex flex-col justify-between">
+          <div>
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-white/8">
+              <div>
+                <span className="text-xs text-slate-500 dark:text-[#949ba8]">
+                  Sesión oficial · Escribe en revlog
+                </span>
+                <h3 className="text-base font-bold text-slate-900 dark:text-[#f2f4f7] mt-0.5">
+                  1. Simular estudio normal en Anki
+                </h3>
+              </div>
             </div>
-            <span className="text-xs px-2.5 py-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-md font-medium">
-              Escribe en revlog y planificador
-            </span>
-          </div>
 
-          <p className="text-xs text-slate-600 mt-3">
-            Para poder realizar un repaso adicional diario, primero deben existir tarjetas que hayan sido estudiadas hoy en Anki. Selecciona una tarjeta y califícala:
-          </p>
+            <p className="text-xs text-slate-600 dark:text-[#949ba8] mt-3 leading-relaxed">
+              Califica una tarjeta aquí para simular su estudio en Anki oficial e incorporarla al conjunto disponible de hoy.
+            </p>
 
-          <div className="mt-4 space-y-3">
-            <label className="block text-xs font-semibold text-slate-700">
-              Seleccionar tarjeta a estudiar en Anki:
-            </label>
-            <select
-              value={selectedOfficialCardId}
-              onChange={(e) => setSelectedOfficialCardId(parseInt(e.target.value, 10))}
-              className="w-full text-xs rounded-lg border-slate-200 bg-slate-50 p-2 font-medium text-slate-900 focus:bg-white focus:border-blue-500"
-            >
-              {cards.map((c) => {
-                const isStudied = studiedCardIds.includes(c.id);
+            <div className="mt-4 space-y-3">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-[#d0d5dd]">
+                Seleccionar tarjeta:
+              </label>
+              <select
+                value={selectedOfficialCardId}
+                onChange={(e) => setSelectedOfficialCardId(parseInt(e.target.value, 10))}
+                className="w-full text-xs rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#1b1f28] p-2.5 font-medium text-slate-900 dark:text-[#f2f4f7] focus:outline-none focus:border-[#ea6a12]"
+              >
+                {cards.map((c) => {
+                  const isStudied = studiedCardIds.includes(c.id);
+                  const stripped = c.front.replace(/<[^>]*>?/gm, '').replace(/\[sound:[^\]]*\]/gi, '').trim();
+                  return (
+                    <option key={c.id} value={c.id}>
+                      [{c.deckName}] {(stripped || '[Solo imagen]').slice(0, 45)}...{' '}
+                      {isStudied ? '✓ (Estudiada hoy)' : '· (Pendiente)'}
+                    </option>
+                  );
+                })}
+              </select>
+
+              {(() => {
+                const card = cards.find((c) => c.id === selectedOfficialCardId);
+                if (!card) return null;
                 return (
-                  <option key={c.id} value={c.id}>
-                    [{c.deckName}] {c.front.replace(/<[^>]*>?/gm, '').slice(0, 45)}...{' '}
-                    {isStudied ? '✓ (Ya estudiada hoy)' : '• (Pendiente hoy)'}
-                  </option>
-                );
-              })}
-            </select>
-
-            {/* Tarjeta seleccionada preview */}
-            {(() => {
-              const card = cards.find((c) => c.id === selectedOfficialCardId);
-              if (!card) return null;
-              return (
-                <div className="bg-slate-50 rounded-lg p-3 border border-slate-200 text-xs space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-blue-600">{card.deckName}</span>
-                    {card.pronunciation && (
-                      <span className="text-[11px] font-mono text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                        {card.pronunciation}
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    className="font-medium text-slate-800"
-                    dangerouslySetInnerHTML={{ __html: renderClozeText(card.front, card.clozeOrdinal || 1, false) }}
-                  />
-                  {card.definition && (
-                    <div className="text-[11px] text-slate-500 italic">
-                      {card.definition}
+                  <div className="bg-slate-50 dark:bg-[#1b1f28] rounded-xl p-3.5 border border-slate-200/80 dark:border-white/8 text-xs space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-[#d45b0b] dark:text-[#fb923c]">{card.deckName}</span>
+                      {card.pronunciation && (
+                        <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                          {card.pronunciation}
+                        </span>
+                      )}
                     </div>
-                  )}
-                  <div className="text-slate-500 text-[11px] flex gap-3 border-t border-slate-200 pt-2">
-                    <span>Intervalo actual: <strong>{card.ivl}d</strong></span>
-                    <span>Factor facilidad: <strong>{(card.factor / 10).toFixed(0)}%</strong></span>
-                    <span>Repeticiones: <strong>{card.reps}</strong></span>
+                    <div
+                      className="font-medium text-slate-900 dark:text-[#f2f4f7]"
+                      dangerouslySetInnerHTML={{ __html: renderClozeText(card.front, card.clozeOrdinal || 1, false) }}
+                    />
+                    {card.definition && (
+                      <div className="text-[11px] text-slate-500 dark:text-[#949ba8] italic">
+                        {card.definition}
+                      </div>
+                    )}
+                    <div className="text-slate-500 dark:text-[#949ba8] text-[11px] flex flex-wrap gap-3 border-t border-slate-200/80 dark:border-white/8 pt-2 font-mono tabular-nums">
+                      <span>Intervalo: <strong className="text-slate-800 dark:text-[#f2f4f7]">{card.ivl}d</strong></span>
+                      <span>Facilidad: <strong className="text-slate-800 dark:text-[#f2f4f7]">{(card.factor / 10).toFixed(0)}%</strong></span>
+                      <span>Reps: <strong className="text-slate-800 dark:text-[#f2f4f7]">{card.reps}</strong></span>
+                    </div>
                   </div>
+                );
+              })()}
+
+              <div>
+                <span className="text-[11px] font-semibold text-slate-700 dark:text-[#d0d5dd] block mb-1.5">
+                  Emitir calificación oficial:
+                </span>
+                <div className="grid grid-cols-4 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSimulateOfficialReview(1)}
+                    className="py-2 px-1 text-xs font-semibold rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/50 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer"
+                  >
+                    Again (1)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSimulateOfficialReview(2)}
+                    className="py-2 px-1 text-xs font-semibold rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors cursor-pointer"
+                  >
+                    Hard (2)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSimulateOfficialReview(3)}
+                    className="py-2 px-1 text-xs font-semibold rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer"
+                  >
+                    Good (3)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSimulateOfficialReview(4)}
+                    className="py-2 px-1 text-xs font-semibold rounded-lg bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800/50 hover:bg-sky-100 dark:hover:bg-sky-900/50 transition-colors cursor-pointer"
+                  >
+                    Easy (4)
+                  </button>
                 </div>
-              );
-            })()}
-
-            {/* Botones oficiales de Anki */}
-            <div>
-              <span className="text-[11px] font-semibold text-slate-700 block mb-1.5">
-                Emitir calificación oficial de Anki:
-              </span>
-              <div className="grid grid-cols-4 gap-2">
-                <button
-                  onClick={() => handleSimulateOfficialReview(1)}
-                  className="py-2 px-1 text-xs font-semibold rounded bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors"
-                >
-                  Again (1)
-                </button>
-                <button
-                  onClick={() => handleSimulateOfficialReview(2)}
-                  className="py-2 px-1 text-xs font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors"
-                >
-                  Hard (2)
-                </button>
-                <button
-                  onClick={() => handleSimulateOfficialReview(3)}
-                  className="py-2 px-1 text-xs font-semibold rounded bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-colors"
-                >
-                  Good (3)
-                </button>
-                <button
-                  onClick={() => handleSimulateOfficialReview(4)}
-                  className="py-2 px-1 text-xs font-semibold rounded bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100 transition-colors"
-                >
-                  Easy (4)
-                </button>
               </div>
+
+              {officialStudyMessage && (
+                <div className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/50 text-xs flex items-center gap-2">
+                  <CheckCircle className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  {officialStudyMessage}
+                </div>
+              )}
             </div>
-
-            {officialStudyMessage && (
-              <div className="bg-emerald-50 text-emerald-800 p-2.5 rounded-lg border border-emerald-200 text-xs flex items-center gap-2">
-                <CheckCircle className="h-4 w-4 shrink-0 text-emerald-600" />
-                {officialStudyMessage}
-              </div>
-            )}
           </div>
         </div>
 
         {/* Columna Derecha: Tarjetas disponibles para repaso adicional */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#15181f] rounded-2xl border border-slate-200 dark:border-white/10 p-5 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-white/8">
               <div>
-                <span className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider flex items-center gap-1">
-                  <Lock className="h-3 w-3" /> Modo Seguro
+                <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium inline-flex items-center gap-1">
+                  <Lock className="h-3 w-3" /> Solo lectura · 0 cambios a FSRS/SM-2
                 </span>
-                <h3 className="text-base font-bold text-slate-900">
-                  2. Conjunto Diario de Anki Day Review
+                <h3 className="text-base font-bold text-slate-900 dark:text-[#f2f4f7] mt-0.5">
+                  2. Conjunto diario de repaso
                 </h3>
               </div>
-              <span className="text-xs px-2.5 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-md font-medium">
-                0 cambios a FSRS / SM-2
-              </span>
             </div>
 
-            <p className="text-xs text-slate-600 mt-3">
-              Tarjetas únicas estudiadas desde las {String(rolloverHour).padStart(2, '0')}:00 de hoy. Se muestran con su pronunciación, formato, audio y ejemplos idénticos a Anki.
+            <p className="text-xs text-slate-600 dark:text-[#949ba8] mt-3 leading-relaxed">
+              Tarjetas únicas estudiadas desde las {String(rolloverHour).padStart(2, '0')}:00 de hoy, listas para repaso extra o lectura contextual.
             </p>
 
             <div className="mt-4 space-y-2">
               {studiedCards.length === 0 ? (
-                <div className="text-center py-8 bg-slate-50 rounded-lg border border-dashed border-slate-300">
+                <div className="text-center py-8 bg-slate-50 dark:bg-[#1b1f28] rounded-xl border border-dashed border-slate-300 dark:border-white/15">
                   <AlertCircle className="h-6 w-6 text-slate-400 mx-auto mb-2" />
-                  <p className="text-xs font-semibold text-slate-700">
-                    Todavía no se han estudiado tarjetas durante el día de hoy
+                  <p className="text-xs font-semibold text-slate-700 dark:text-[#d0d5dd]">
+                    Todavía no se han estudiado tarjetas hoy
                   </p>
-                  <p className="text-[11px] text-slate-500 mt-1 max-w-sm mx-auto">
-                    Usa el panel izquierdo o el botón &quot;Cargar Mazo (.apkg / .txt)&quot; arriba para poblar el conjunto de hoy.
+                  <p className="text-[11px] text-slate-500 dark:text-[#949ba8] mt-1 max-w-sm mx-auto">
+                    Usa el panel izquierdo o carga un mazo (.apkg / .txt) arriba.
                   </p>
                 </div>
               ) : (
@@ -574,29 +693,36 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
                   {studiedCards.map((card, idx) => (
                     <div
                       key={card.id}
-                      className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100/80 transition-colors flex items-center justify-between text-xs"
+                      className="p-3 rounded-xl border border-slate-200/80 dark:border-white/8 bg-slate-50 dark:bg-[#1b1f28] hover:border-[#ea6a12]/40 transition-colors flex items-center justify-between text-xs gap-3"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="h-5 w-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center text-[10px] shrink-0">
+                        <span className="h-6 w-6 rounded-lg bg-[#ea6a12]/12 dark:bg-[#ea6a12]/20 text-[#d45b0b] dark:text-[#fb923c] font-mono tabular-nums font-bold flex items-center justify-center text-[11px] shrink-0">
                           {idx + 1}
                         </span>
-                        <div className="truncate">
+                        <div className="min-w-0">
                           <span
-                            className="font-semibold text-slate-800 block truncate"
+                            className="font-semibold text-slate-900 dark:text-[#f2f4f7] block truncate"
                             dangerouslySetInnerHTML={{
-                              __html: renderClozeText(card.front, card.clozeOrdinal || 1, false)
+                              __html:
+                                renderClozeText(card.front, card.clozeOrdinal || 1, false).replace(/<img\b[^>]*>/gi, '[Imagen] ') ||
+                                '[Solo imagen]',
                             }}
                           />
-                          <div className="flex items-center gap-2 text-[10px] text-slate-500">
-                            <span>{card.deckName}</span>
+                          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-[#949ba8]">
+                            <span className="truncate">{card.deckName}</span>
                             {card.pronunciation && (
-                              <span className="text-emerald-700 font-mono">{card.pronunciation}</span>
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-emerald-700 dark:text-emerald-400 font-mono truncate">
+                                  {card.pronunciation}
+                                </span>
+                              </>
                             )}
                           </div>
                         </div>
                       </div>
-                      <span className="text-[11px] font-medium text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded shrink-0">
-                        Listo para repasar
+                      <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
+                        Lista
                       </span>
                     </div>
                   ))}
@@ -605,79 +731,88 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-slate-100 mt-4 flex gap-2">
+          <div className="pt-4 border-t border-slate-100 dark:border-white/8 mt-4 flex flex-col sm:flex-row gap-2.5">
             <button
+              type="button"
               onClick={handleStartReview}
               disabled={studiedCardIds.length === 0}
-              className={`flex-1 py-2.5 rounded-lg font-bold text-xs flex items-center justify-center gap-2 transition-all ${
+              className={`flex-1 py-2.5 px-3.5 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
                 studiedCardIds.length > 0
-                  ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs cursor-pointer'
-                  : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                  ? 'bg-[#ea6a12] hover:bg-[#d45b0b] text-white cursor-pointer'
+                  : 'bg-slate-100 dark:bg-white/5 text-slate-400 cursor-not-allowed'
               }`}
             >
               <Play className="h-3.5 w-3.5 fill-current" />
-              Iniciar Repaso Adicional ({studiedCardIds.length} tarjetas)
+              Iniciar repaso ({studiedCardIds.length})
             </button>
+            {onOpenContextualReading && (
+              <button
+                type="button"
+                onClick={onOpenContextualReading}
+                disabled={studiedCardIds.length === 0}
+                className={`py-2.5 px-4 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap ${
+                  studiedCardIds.length > 0
+                    ? 'bg-white dark:bg-[#1b1f28] border-slate-300 dark:border-white/15 text-slate-800 dark:text-[#f2f4f7] hover:bg-slate-50 dark:hover:bg-[#232834] cursor-pointer'
+                    : 'bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/8 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5 text-[#ea6a12] dark:text-[#fb923c]" />
+                Generar lectura
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      {/* DIÁLOGO MODAL: REPLICACIÓN EXACTA DE LA VENTANA DE ANKI DAY REVIEW */}
+      {/* DIÁLOGO MODAL DE REPASO */}
       {isDayReviewOpen && currentReviewCard && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
           <div
-            className={`rounded-2xl shadow-2xl border max-w-2xl w-full overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in duration-150 ${
+            className={`rounded-3xl shadow-2xl border max-w-2xl w-full overflow-hidden flex flex-col max-h-[92vh] animate-panel-enter ${
               isDarkMode
-                ? 'bg-[#2f2f2f] border-zinc-700 text-zinc-100'
+                ? 'bg-[#15181f] border-white/10 text-[#f2f4f7]'
                 : 'bg-white border-slate-200 text-slate-900'
             }`}
           >
-            {/* Header del modal con interruptor de Dark/Light Mode */}
             <div
-              className={`px-6 py-3.5 border-b flex items-center justify-between ${
-                isDarkMode ? 'bg-[#272727] border-zinc-700' : 'bg-slate-50 border-slate-100'
+              className={`px-6 py-4 border-b flex items-center justify-between gap-3 ${
+                isDarkMode ? 'bg-[#11141a] border-white/10' : 'bg-slate-50 border-slate-200'
               }`}
             >
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-600">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
                   <Lock className="h-3 w-3" />
-                  MODO REPASO SEGURO (0 CAMBIOS A FSRS/SM-2)
+                  Modo seguro · 0 cambios
                 </span>
-                <span className="text-xs font-semibold opacity-75">
-                  [{currentReviewCard.deckName}]
-                </span>
+                <span aria-hidden="true" className="opacity-40">·</span>
+                <span className="font-medium opacity-80">{currentReviewCard.deckName}</span>
               </div>
 
-              <div className="flex items-center gap-2.5">
-                {/* Conmutador de Tema Claro / Oscuro para verificar cómo se ve en Anki */}
+              <div className="flex items-center gap-2.5 shrink-0">
                 <button
+                  type="button"
                   onClick={() => setIsDarkMode(!isDarkMode)}
-                  className={`p-1.5 rounded-lg border text-xs flex items-center gap-1 transition-colors ${
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
                     isDarkMode
-                      ? 'bg-zinc-800 border-zinc-600 text-zinc-200 hover:bg-zinc-700'
+                      ? 'bg-[#1c2029] border-white/10 text-[#fbbf24] hover:bg-[#242936]'
                       : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                   }`}
-                  title={isDarkMode ? 'Cambiar a Modo Claro' : 'Cambiar a Modo Oscuro'}
+                  title={isDarkMode ? 'Cambiar a fondo claro' : 'Cambiar a fondo oscuro'}
                 >
-                  {isDarkMode ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5 text-blue-600" />}
+                  {isDarkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5 text-[#ea6a12]" />}
                   <span className="text-[11px] font-medium hidden sm:inline">
-                    {isDarkMode ? 'Tema Oscuro (Anki)' : 'Tema Claro'}
+                    {isDarkMode ? 'Oscuro' : 'Claro'}
                   </span>
                 </button>
 
-                <span
-                  className={`text-xs font-bold px-2.5 py-1 rounded-md border ${
-                    isDarkMode
-                      ? 'bg-zinc-800 border-zinc-600 text-zinc-300'
-                      : 'bg-white border-slate-200 text-slate-700'
-                  }`}
-                >
-                  {sessionIndex + 1} de {studiedCards.length}
+                <span className="text-xs font-mono tabular-nums font-semibold opacity-80">
+                  {sessionIndex + 1} / {studiedCards.length}
                 </span>
 
                 <button
+                  type="button"
                   onClick={() => setIsDayReviewOpen(false)}
-                  className="opacity-60 hover:opacity-100 p-1 rounded-md transition-opacity"
+                  className="opacity-65 hover:opacity-100 p-1 rounded-md transition-opacity cursor-pointer"
                   title="Cerrar sesión (Esc)"
                 >
                   <X className="h-5 w-5" />
@@ -685,17 +820,13 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
               </div>
             </div>
 
-            {/* Contenedor de la tarjeta (renderizado fiel al webview nativo de Anki) */}
             <div
               className={`p-8 overflow-y-auto flex-1 flex flex-col justify-center items-center text-center min-h-[340px] ${
-                isDarkMode ? 'bg-[#2f2f2f]' : 'bg-[#ffffff]'
+                isDarkMode ? 'bg-[#15181f]' : 'bg-white'
               }`}
             >
-              {/* Cara Frontal (Pregunta) */}
               <div className="max-w-lg w-full space-y-3">
-                <span className="text-[11px] font-bold opacity-50 uppercase tracking-widest block">
-                  Pregunta
-                </span>
+                <span className="text-xs font-medium opacity-55 block">Pregunta</span>
 
                 <div
                   className="text-2xl md:text-3xl font-semibold leading-relaxed tracking-tight"
@@ -708,15 +839,15 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
                   }}
                 />
 
-                {/* Pronunciación fonética IPA */}
                 {currentReviewCard.pronunciation && (
-                  <div className="flex items-center justify-center gap-2">
-                    <span className="font-mono text-base font-medium text-emerald-400 bg-emerald-950/40 px-3 py-1 rounded-full border border-emerald-800/60 inline-flex items-center gap-1.5">
+                  <div className="flex items-center justify-center gap-2.5 pt-1">
+                    <span className="font-mono text-sm font-medium text-emerald-700 dark:text-emerald-400">
                       {currentReviewCard.pronunciation}
                     </span>
                     <button
+                      type="button"
                       onClick={() => speakText(currentReviewCard.audioText || currentReviewCard.front)}
-                      className="p-1.5 rounded-full bg-blue-600/20 text-blue-400 hover:bg-blue-600/30 transition-colors cursor-pointer"
+                      className="p-2 rounded-lg bg-[#ea6a12]/15 text-[#ea6a12] dark:text-[#fb923c] hover:bg-[#ea6a12]/25 transition-colors cursor-pointer"
                       title="Escuchar pronunciación"
                     >
                       <Volume2 className="h-4 w-4" />
@@ -724,28 +855,27 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
                   </div>
                 )}
 
-                {/* Botón de reproducción de audio nativo de Anki */}
                 {currentReviewCard.audioLabel && !currentReviewCard.pronunciation && (
                   <div className="mt-2 flex items-center justify-center">
                     <button
+                      type="button"
                       onClick={() => speakText(currentReviewCard.audioText || currentReviewCard.front)}
-                      className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#ea6a12] text-white hover:bg-[#d45b0b] flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Volume2 className="h-3.5 w-3.5" />
-                      {audioPlayed ? 'Reproducido (Audio OK)' : `Reproducir: ${currentReviewCard.audioLabel}`}
+                      {audioPlayed ? 'Reproducido' : `Reproducir: ${currentReviewCard.audioLabel}`}
                     </button>
                   </div>
                 )}
               </div>
 
-              {/* Cara Posterior (Respuesta) */}
               {isAnswerRevealed && (
                 <div
-                  className={`max-w-lg w-full mt-6 pt-6 border-t-2 border-dashed animate-in fade-in slide-in-from-top-2 duration-200 ${
-                    isDarkMode ? 'border-zinc-700' : 'border-blue-200'
+                  className={`max-w-lg w-full mt-6 pt-6 border-t border-dashed animate-panel-enter ${
+                    isDarkMode ? 'border-white/15' : 'border-slate-200'
                   }`}
                 >
-                  <span className="text-[11px] font-bold text-blue-400 uppercase tracking-widest block mb-2">
+                  <span className="text-xs font-semibold text-[#ea6a12] dark:text-[#fb923c] block mb-2">
                     Respuesta
                   </span>
 
@@ -754,41 +884,45 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
                     dangerouslySetInnerHTML={{ __html: currentReviewCard.back }}
                   />
 
-                  {/* Ejemplo de uso en contexto */}
                   {currentReviewCard.example && (
                     <div
-                      className={`mt-4 p-3 rounded-lg text-left text-xs italic ${
-                        isDarkMode ? 'bg-zinc-800/80 border border-zinc-700' : 'bg-blue-50/60 border border-blue-100 text-slate-700'
+                      className={`mt-4 p-3.5 rounded-xl text-left text-xs ${
+                        isDarkMode
+                          ? 'bg-[#1c2029] border border-white/10 text-[#d0d5dd]'
+                          : 'bg-slate-50 border border-slate-200 text-slate-700'
                       }`}
                     >
-                      <span className="font-semibold not-italic block mb-1 text-blue-400">Ejemplo en contexto:</span>
+                      <span className="font-semibold block mb-1 text-[#d45b0b] dark:text-[#fbbf24]">
+                        Ejemplo en contexto
+                      </span>
                       <div dangerouslySetInnerHTML={{ __html: currentReviewCard.example }} />
                     </div>
                   )}
 
-                  {/* Widget de Autoevaluación Mental (Formativo, sin registro en Anki) */}
                   <div className="mt-5 flex items-center justify-center gap-3">
                     <span className="text-xs opacity-60">Autoevaluación:</span>
                     <button
+                      type="button"
                       onClick={() => setMentalFeedback({ ...mentalFeedback, [currentReviewCard.id]: 'good' })}
-                      className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1 transition-all ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
                         mentalFeedback[currentReviewCard.id] === 'good'
-                          ? 'bg-emerald-600 text-white shadow-xs'
+                          ? 'bg-emerald-600 text-white'
                           : isDarkMode
-                          ? 'bg-zinc-800 text-emerald-300 hover:bg-zinc-700'
+                          ? 'bg-[#1c2029] text-emerald-300 hover:bg-[#242a35]'
                           : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                       }`}
                     >
                       <ThumbsUp className="h-3 w-3" /> Recordada
                     </button>
                     <button
+                      type="button"
                       onClick={() => setMentalFeedback({ ...mentalFeedback, [currentReviewCard.id]: 'hard' })}
-                      className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1 transition-all ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
                         mentalFeedback[currentReviewCard.id] === 'hard'
-                          ? 'bg-amber-600 text-white shadow-xs'
+                          ? 'bg-[#ea6a12] text-white'
                           : isDarkMode
-                          ? 'bg-zinc-800 text-amber-300 hover:bg-zinc-700'
-                          : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                          ? 'bg-[#1c2029] text-amber-300 hover:bg-[#242a35]'
+                          : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
                       }`}
                     >
                       <Meh className="h-3 w-3" /> Me costó
@@ -798,43 +932,42 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
               )}
             </div>
 
-            {/* Controles inferiores (SIN BOTONES AGAIN/HARD/GOOD/EASY DE ANKI) */}
             <div
               className={`px-6 py-4 border-t flex items-center justify-between gap-3 ${
-                isDarkMode ? 'bg-[#272727] border-zinc-700' : 'bg-white border-slate-100'
+                isDarkMode ? 'bg-[#11141a] border-white/10' : 'bg-slate-50 border-slate-200'
               }`}
             >
               <button
+                type="button"
                 onClick={handlePrev}
                 disabled={sessionIndex === 0}
-                className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-all ${
+                className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
                   sessionIndex > 0
                     ? isDarkMode
-                      ? 'border-zinc-600 text-zinc-300 hover:bg-zinc-800 cursor-pointer'
-                      : 'border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer'
+                      ? 'border-white/15 text-[#d0d5dd] hover:bg-white/5 cursor-pointer'
+                      : 'border-slate-300 text-slate-700 hover:bg-white cursor-pointer'
                     : 'opacity-40 cursor-not-allowed border-transparent'
                 }`}
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Anterior (←)
+                Anterior
               </button>
 
               <button
+                type="button"
                 onClick={handleMainAction}
-                className="px-6 py-2.5 rounded-lg font-bold text-xs bg-blue-600 hover:bg-blue-700 text-white shadow-xs hover:shadow-md flex items-center gap-2 transition-all cursor-pointer"
+                className="px-6 py-2.5 rounded-xl font-semibold text-xs bg-[#ea6a12] hover:bg-[#d45b0b] text-white flex items-center gap-2 transition-colors cursor-pointer"
               >
                 {!isAnswerRevealed ? (
-                  <>
-                    Mostrar respuesta (Espacio)
-                  </>
+                  <>Mostrar respuesta (Espacio)</>
                 ) : sessionIndex < studiedCards.length - 1 ? (
                   <>
-                    Siguiente tarjeta (Espacio)
+                    Siguiente tarjeta
                     <ArrowRight className="h-3.5 w-3.5" />
                   </>
                 ) : (
                   <>
-                    Finalizar repaso adicional
+                    Finalizar sesión
                     <CheckCircle className="h-3.5 w-3.5" />
                   </>
                 )}
@@ -842,25 +975,19 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
 
               <div className="flex items-center gap-2">
                 <button
+                  type="button"
                   onClick={handleNext}
                   disabled={sessionIndex === studiedCards.length - 1}
-                  className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-all ${
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
                     sessionIndex < studiedCards.length - 1
                       ? isDarkMode
-                        ? 'border-zinc-600 text-zinc-300 hover:bg-zinc-800 cursor-pointer'
-                        : 'border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer'
+                        ? 'border-white/15 text-[#d0d5dd] hover:bg-white/5 cursor-pointer'
+                        : 'border-slate-300 text-slate-700 hover:bg-white cursor-pointer'
                       : 'opacity-40 cursor-not-allowed border-transparent'
                   }`}
                 >
-                  Siguiente (→)
+                  Siguiente
                   <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-
-                <button
-                  onClick={() => setIsDayReviewOpen(false)}
-                  className="px-3 py-2 text-xs font-medium opacity-60 hover:opacity-100 transition-opacity"
-                >
-                  Salir (Esc)
                 </button>
               </div>
             </div>
@@ -868,92 +995,91 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
         </div>
       )}
 
-      {/* MODAL: CARGAR O PROBAR MAZO LIGERO (.apkg O .txt) */}
+      {/* MODAL: CARGAR MAZO (.apkg / .txt) */}
       {isDeckModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full p-6 animate-in fade-in zoom-in duration-150 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <BookOpen className="h-5 w-5 text-blue-600" />
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#15181f] rounded-2xl shadow-2xl border border-slate-200 dark:border-white/10 max-w-xl w-full p-6 animate-panel-enter space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/10">
+              <div className="flex items-center gap-2.5">
+                <BookOpen className="h-5 w-5 text-[#ea6a12] dark:text-[#fb923c]" />
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Cargar Mazo para Pruebas en el Simulador
+                  <h3 className="text-base font-bold text-slate-900 dark:text-[#f2f4f7]">
+                    Cargar mazo para el simulador
                   </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Soporta archivos <strong>.apkg</strong> y notas en texto plano <strong>.txt / .tsv</strong>
+                  <p className="text-[11px] text-slate-500 dark:text-[#949ba8]">
+                    Compatible con <strong>.apkg</strong> y notas en texto plano <strong>.txt / .tsv</strong>
                   </p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setIsDeckModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1"
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-white p-1 cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {/* Pestañas de modo de carga */}
-            <div className="flex border-b border-slate-200 gap-4 text-xs font-semibold">
+            <div className="flex border-b border-slate-200 dark:border-white/10 gap-4 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setImportMode('upload')}
-                className={`pb-2 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`pb-2.5 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
                   importMode === 'upload'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                    ? 'border-[#ea6a12] text-[#ea6a12] dark:text-[#fb923c]'
+                    : 'border-transparent text-slate-500 dark:text-[#949ba8] hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <UploadCloud className="h-4 w-4" />
-                Subir Archivo (.apkg o .txt)
+                Subir archivo
               </button>
               <button
                 type="button"
                 onClick={() => setImportMode('paste')}
-                className={`pb-2 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`pb-2.5 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
                   importMode === 'paste'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                    ? 'border-[#ea6a12] text-[#ea6a12] dark:text-[#fb923c]'
+                    : 'border-transparent text-slate-500 dark:text-[#949ba8] hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <FileText className="h-4 w-4" />
-                Pegar Texto
+                Pegar texto
               </button>
               <button
                 type="button"
                 onClick={() => setImportMode('preset')}
-                className={`pb-2 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`pb-2.5 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
                   importMode === 'preset'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                    ? 'border-[#ea6a12] text-[#ea6a12] dark:text-[#fb923c]'
+                    : 'border-transparent text-slate-500 dark:text-[#949ba8] hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <Sparkles className="h-4 w-4" />
-                Mazos de Ejemplo
+                Mazos de ejemplo
               </button>
             </div>
 
-            {/* MODO 1: SUBIR ARCHIVO */}
             {importMode === 'upload' && (
               <div className="space-y-4">
-                <div className="bg-blue-50/70 p-3 rounded-lg border border-blue-200 text-xs text-blue-900 space-y-1.5">
-                  <div className="font-bold flex items-center gap-1 text-blue-700">
+                <div className="bg-slate-50 dark:bg-[#1b1f28] p-3.5 rounded-xl border border-slate-200 dark:border-white/10 text-xs text-slate-700 dark:text-[#d0d5dd] space-y-1.5">
+                  <div className="font-semibold flex items-center gap-1.5 text-[#d45b0b] dark:text-[#fbbf24]">
                     <Info className="h-3.5 w-3.5 shrink-0" />
-                    ¿Qué extensión y archivo debes usar?
+                    ¿Qué formato conviene exportar?
                   </div>
-                  <ul className="list-disc list-inside space-y-1 text-[11px] text-blue-800/90 pl-1">
+                  <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-600 dark:text-[#949ba8] pl-1">
                     <li>
-                      <strong>Extensión .txt / .tsv (Recomendado):</strong> En Anki ve a <em>Archivo → Exportar → Notas en texto plano (.txt)</em>. Elige tu mazo y pulsa Exportar. Súbelo aquí: preserva exactamente los campos, HTML, audios y etiquetas.
+                      <strong>.txt / .tsv (Recomendado):</strong> En Anki: <em>Archivo → Exportar → Notas en texto plano</em>.
                     </li>
                     <li>
-                      <strong>Extensión .apkg:</strong> Paquete oficial exportado desde Anki (<em>Archivo → Exportar → Paquete de mazo de Anki .apkg</em>). El simulador descomprime la base de datos interna y extrae las tarjetas.
+                      <strong>.apkg:</strong> Paquete oficial exportado desde Anki Desktop.
                     </li>
                   </ul>
                 </div>
 
-                <div className="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center hover:border-blue-500 transition-colors bg-slate-50">
+                <div className="border-2 border-dashed border-slate-300 dark:border-white/15 rounded-xl p-6 text-center hover:border-[#ea6a12] transition-colors bg-slate-50 dark:bg-[#1b1f28]">
                   <UploadCloud className="h-8 w-8 text-slate-400 mx-auto mb-2" />
-                  <label className="block text-xs font-bold text-slate-700 mb-1 cursor-pointer">
-                    Haz clic aquí para seleccionar tu mazo (.apkg o .txt)
+                  <label className="block text-xs font-bold text-slate-800 dark:text-[#f2f4f7] mb-1 cursor-pointer">
+                    Haz clic para seleccionar tu archivo (.apkg o .txt)
                     <input
                       type="file"
                       accept=".apkg,.txt,.tsv,.csv,.json"
@@ -961,176 +1087,146 @@ export const ReviewSimulator: React.FC<ReviewSimulatorProps> = ({
                       className="hidden"
                     />
                   </label>
-                  <p className="text-[11px] text-slate-500">
-                    Formatos admitidos: <strong>.apkg</strong>, <strong>.txt</strong>, <strong>.tsv</strong>, <strong>.csv</strong>
+                  <p className="text-[11px] text-slate-500 dark:text-[#949ba8]">
+                    Admite .apkg, .txt, .tsv, .csv
                   </p>
                 </div>
 
                 {isProcessingFile && (
-                  <div className="text-center py-2 text-xs text-blue-600 font-semibold animate-pulse">
-                    Procesando y leyendo tarjetas del archivo...
+                  <div className="text-center py-2 text-xs text-[#ea6a12] dark:text-[#fb923c] font-semibold">
+                    Procesando archivo...
                   </div>
                 )}
 
                 {uploadedNotice && (
-                  <div className="bg-amber-50 p-4 rounded-xl border border-amber-200 text-xs text-amber-900 space-y-2 animate-in fade-in">
-                    <div className="font-bold flex items-center gap-1.5 text-amber-800">
-                      <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
-                      Formato de paquete moderno detectado (.apkg v3)
+                  <div className="bg-amber-50 dark:bg-amber-950/40 p-4 rounded-xl border border-amber-200 dark:border-amber-700/40 text-xs text-amber-900 dark:text-amber-200 space-y-2">
+                    <div className="font-bold flex items-center gap-1.5">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      Formato moderno detectado (.apkg v3)
                     </div>
-                    <p className="text-[12px] leading-relaxed text-amber-900">
-                      {uploadedNotice}
-                    </p>
-                    <div className="bg-white/80 p-2.5 rounded-lg border border-amber-200 text-[11px] text-amber-950 font-mono">
-                      💡 En Anki: Menú <strong>Archivo → Exportar → Formato: &quot;Notas en texto plano (.txt)&quot;</strong>
-                    </div>
+                    <p className="text-[12px] leading-relaxed">{uploadedNotice}</p>
                   </div>
                 )}
 
                 {uploadedFileInfo && parsedCardsFromUpload && parsedCardsFromUpload.length > 0 && (
                   <div className="space-y-3">
-                    <div className="bg-emerald-50 p-3 rounded-lg border border-emerald-200 text-xs flex items-center justify-between">
+                    <div className="bg-emerald-50 dark:bg-emerald-950/40 p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-700/40 text-xs flex items-center justify-between gap-3">
                       <div>
-                        <span className="font-bold text-emerald-800 block">
-                          ✓ Archivo &quot;{uploadedFileInfo.name}&quot; analizado con éxito
+                        <span className="font-bold text-emerald-900 dark:text-emerald-300 block">
+                          Archivo &quot;{uploadedFileInfo.name}&quot; listo
                         </span>
-                        <span className="text-[11px] text-emerald-700">
-                          Formato: {uploadedFileInfo.format} • {uploadedFileInfo.count} tarjetas detectadas
+                        <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                          {uploadedFileInfo.format} · {uploadedFileInfo.count} tarjetas
                         </span>
                       </div>
                       <button
+                        type="button"
                         onClick={applyUploadedCards}
-                        className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-xs cursor-pointer flex items-center gap-1"
+                        className="px-3.5 py-2 bg-[#ea6a12] hover:bg-[#d45b0b] text-white font-semibold rounded-lg text-xs cursor-pointer flex items-center gap-1 whitespace-nowrap"
                       >
-                        <Check className="h-3.5 w-3.5" /> Cargar y Repasar
+                        <Check className="h-3.5 w-3.5" /> Cargar hoy
                       </button>
-                    </div>
-
-                    {/* Previsualización de las primeras 3 tarjetas */}
-                    <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 max-h-40 overflow-y-auto space-y-1.5 text-xs">
-                      <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
-                        Muestra de tarjetas leídas correctamente:
-                      </span>
-                      {parsedCardsFromUpload.slice(0, 3).map((c, i) => (
-                        <div key={i} className="bg-white p-2 rounded border border-slate-200 flex justify-between gap-2">
-                          <div className="truncate font-medium text-slate-800">
-                            {c.front.replace(/<[^>]*>/g, '').slice(0, 50)}...
-                          </div>
-                          <span className="text-[10px] text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 shrink-0">
-                            Tarjeta {i + 1}
-                          </span>
-                        </div>
-                      ))}
                     </div>
                   </div>
                 )}
               </div>
             )}
 
-            {/* MODO 2: PEGAR TEXTO */}
             {importMode === 'paste' && (
               <div className="space-y-3">
-                <p className="text-xs text-slate-600">
-                  Pega el texto de tus tarjetas (separadas por tabulación o punto y coma: <code>Pregunta [TAB] Respuesta [TAB] Pronunciación [TAB] Ejemplo</code>):
+                <p className="text-xs text-slate-600 dark:text-[#949ba8]">
+                  Formato por línea: <code>Pregunta [TAB] Respuesta [TAB] Pronunciación [TAB] Ejemplo</code>
                 </p>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nombre del Mazo:
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-[#d0d5dd] mb-1">
+                    Nombre del mazo
                   </label>
                   <input
                     type="text"
                     value={customDeckName}
                     onChange={(e) => setCustomDeckName(e.target.value)}
-                    className="w-full text-xs rounded-lg border border-slate-300 p-2 font-medium"
+                    className="w-full text-xs rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1b1f28] text-slate-900 dark:text-[#f2f4f7] p-2.5 font-medium"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Tarjetas (una por línea):
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-[#d0d5dd] mb-1">
+                    Tarjetas (una por línea)
                   </label>
                   <textarea
                     rows={5}
                     value={customDeckText}
                     onChange={(e) => setCustomDeckText(e.target.value)}
-                    className="w-full text-xs font-mono rounded-lg border border-slate-300 p-2 bg-slate-50 focus:bg-white"
+                    className="w-full text-xs font-mono rounded-xl border border-slate-300 dark:border-white/15 p-2.5 bg-slate-50 dark:bg-[#1b1f28] text-slate-900 dark:text-[#f2f4f7]"
                     placeholder="Palabra [TAB] Definición [TAB] Pronunciación [TAB] Ejemplo"
                   />
                 </div>
 
                 <div className="flex justify-end pt-2">
                   <button
+                    type="button"
                     onClick={handleImportCustomDeck}
-                    className="px-5 py-2 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs cursor-pointer flex items-center gap-1.5"
+                    className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#ea6a12] hover:bg-[#d45b0b] text-white cursor-pointer flex items-center gap-1.5"
                   >
                     <Check className="h-4 w-4" />
-                    Cargar y Estudiar Hoy
+                    Cargar y estudiar hoy
                   </button>
                 </div>
               </div>
             )}
 
-            {/* MODO 3: PRESETS */}
             {importMode === 'preset' && (
-              <div className="space-y-3">
-                <p className="text-xs text-slate-600">
-                  Selecciona uno de los mazos de ejemplo prediseñados para probar cómo se ve el diseño en modo oscuro y el audio:
+              <div className="space-y-2.5">
+                <p className="text-xs text-slate-600 dark:text-[#949ba8]">
+                  Elige un mazo de ejemplo para probar el simulador y la lectura contextual:
                 </p>
 
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomDeckName('4000 Essential English Words');
-                      setCustomDeckText(
-                        'comprehensive\tComplete; including all or nearly all elements or aspects.\t/ˌkɑːm.prɪˈhen.sɪv/\tThe company conducted a comprehensive review of its security.\nimpeccable\tIn accordance with the highest standards; faultless.\t/ɪmˈpek.ə.bəl/\tHer English grammar and accent are impeccable.\nresilient\tAble to withstand or recover quickly from difficult conditions.\t/rɪˈzɪl.jənt/\tCommunities proved resilient after the severe storm.'
-                      );
-                      setImportMode('paste');
-                    }}
-                    className="w-full text-left p-3 rounded-lg bg-blue-50/70 border border-blue-200 hover:bg-blue-100/70 transition-colors"
-                  >
-                    <div className="text-xs font-bold text-blue-800">4000 Essential English Words</div>
-                    <div className="text-[11px] text-blue-600 mt-0.5">Vocabulario en inglés con fonética IPA, definición y oraciones de ejemplo.</div>
-                  </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomDeckName('4000 Essential English Words');
+                    setCustomDeckText(
+                      'comprehensive\tComplete; including all or nearly all elements or aspects.\t/ˌkɑːm.prɪˈhen.sɪv/\tThe company conducted a comprehensive review of its security.\nimpeccable\tIn accordance with the highest standards; faultless.\t/ɪmˈpek.ə.bəl/\tHer English grammar and accent are impeccable.\nresilient\tAble to withstand or recover quickly from difficult conditions.\t/rɪˈzɪl.jənt/\tCommunities proved resilient after the severe storm.'
+                    );
+                    setImportMode('paste');
+                  }}
+                  className="w-full text-left p-3.5 rounded-xl bg-slate-50 dark:bg-[#1b1f28] border border-slate-200 dark:border-white/10 hover:border-[#ea6a12] transition-colors cursor-pointer"
+                >
+                  <div className="text-xs font-bold text-slate-900 dark:text-[#f2f4f7]">
+                    4000 Essential English Words
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-[#949ba8] mt-0.5">
+                    Vocabulario en inglés con fonética IPA y oraciones de ejemplo.
+                  </div>
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomDeckName('MINADO Vocabulario Japonés');
-                      setCustomDeckText(
-                        '<ruby>挑戦<rt>ちょうせん</rt></ruby>\tDesafío, reto, intentarlo.\tchōsen\t<ruby>新<rt>あたら</rt></ruby>しい<ruby>仕事<rt>しごと</rt></ruby>に<ruby>挑戦<rt>ちょうせん</rt></ruby>する。\n<ruby>感謝<rt>かんしゃ</rt></ruby>\tGratitud, agradecimiento.\tkansha\t<ruby>心<rt>こころ</rt></ruby>から<ruby>感謝<rt>かんしゃ</rt></ruby>いたします。'
-                      );
-                      setImportMode('paste');
-                    }}
-                    className="w-full text-left p-3 rounded-lg bg-amber-50/70 border border-amber-200 hover:bg-amber-100/70 transition-colors"
-                  >
-                    <div className="text-xs font-bold text-amber-900">MINADO Vocabulario Japonés</div>
-                    <div className="text-[11px] text-amber-700 mt-0.5">Kanji con lectura furigana sobrepuesta con etiquetas ruby y audio.</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomDeckName('Flamenco-POP::POP');
-                      setCustomDeckText(
-                        'Compás por Bulerías (12 tiempos)\tAcentos principales en 3, 6, 8, 10 y 12.\tRitmo y métrica flamenca\tEl compás de amalgama une compases de 6/8 y 3/4.\nCadencia Andaluza (Tetracordio)\tProgresión armónica: Am - G - F - E.\tArmonía modal flamenca\tFundamental en el modo de Mi (frígio mayorizado).'
-                      );
-                      setImportMode('paste');
-                    }}
-                    className="w-full text-left p-3 rounded-lg bg-purple-50/70 border border-purple-200 hover:bg-purple-100/70 transition-colors"
-                  >
-                    <div className="text-xs font-bold text-purple-900">Flamenco-POP::POP (Música y Teoría)</div>
-                    <div className="text-[11px] text-purple-700 mt-0.5">Mazo de música con conceptos rítmicos, compases y armonía.</div>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomDeckName('MINADO Vocabulario Japonés');
+                    setCustomDeckText(
+                      '<ruby>挑戦<rt>ちょうせん</rt></ruby>\tDesafío, reto.\tchōsen\t<ruby>新<rt>あたら</rt></ruby>しい<ruby>仕事<rt>しごと</rt></ruby>に<ruby>挑戦<rt>ちょうせん</rt></ruby>する。\n<ruby>感謝<rt>かんしゃ</rt></ruby>\tGratitud, agradecimiento.\tkansha\t<ruby>心<rt>こころ</rt></ruby>から<ruby>感謝<rt>かんしゃ</rt></ruby>いたします。'
+                    );
+                    setImportMode('paste');
+                  }}
+                  className="w-full text-left p-3.5 rounded-xl bg-slate-50 dark:bg-[#1b1f28] border border-slate-200 dark:border-white/10 hover:border-[#ea6a12] transition-colors cursor-pointer"
+                >
+                  <div className="text-xs font-bold text-slate-900 dark:text-[#f2f4f7]">
+                    MINADO Vocabulario Japonés
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-[#949ba8] mt-0.5">
+                    Kanji con lectura furigana sobrepuesta y audio.
+                  </div>
+                </button>
               </div>
             )}
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-white/10">
               <button
+                type="button"
                 onClick={() => setIsDeckModalOpen(false)}
-                className="px-4 py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100"
+                className="px-4 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-[#949ba8] hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
               >
                 Cerrar
               </button>

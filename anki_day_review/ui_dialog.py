@@ -172,6 +172,7 @@ except ImportError:
     HAS_GUI_HOOKS = False
 
 from .day_review_logic import DayReviewSession, render_cloze_text
+from .story_reading import ContextualReadingDialog
 
 
 # ---------------------------------------------------------------------------
@@ -600,6 +601,26 @@ class DayReviewDialog(QDialog):
         """)
         self.btn_diag_toggle.clicked.connect(self._toggle_diagnostics)
         header_layout.addWidget(self.btn_diag_toggle)
+
+        self.btn_story_toggle = QPushButton("📖 Lectura IA")
+        self.btn_story_toggle.setToolTip("Generar una lectura contextual con las palabras estudiadas hoy")
+        self.btn_story_toggle.setStyleSheet("""
+            QPushButton {
+                background-color: #1e3a8a;
+                color: #dbeafe;
+                border: 1px solid #3b82f6;
+                padding: 4px 10px;
+                border-radius: 6px;
+                font-size: 11px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #2563eb;
+                color: #ffffff;
+            }
+        """)
+        self.btn_story_toggle.clicked.connect(self._open_contextual_reading)
+        header_layout.addWidget(self.btn_story_toggle)
 
         self.progress_label = QLabel(self.session.get_progress_text())
         self.progress_label.setStyleSheet("""
@@ -1192,6 +1213,10 @@ class DayReviewDialog(QDialog):
                 self._update_display(allow_autoplay=True)
             else:
                 self.close()
+
+    def _open_contextual_reading(self):
+        dlg = ContextualReadingDialog(self, self.col, self.session.card_ids, self.config)
+        dlg.exec()
 
     def _on_next(self):
         if self.session.next_card():

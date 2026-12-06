@@ -4,6 +4,9 @@
     <!-- Permiso oficial para consultar AnkiDroid vía ContentProvider (nuestra app solo ejecuta consultas de lectura) -->
     <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
 
+    <!-- Permiso de red para generar lecturas contextuales desde el backend seguro -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Permiso de almacenamiento para Android 10 y anteriores (en Android 11+ se utiliza SAF para respaldos manuales) -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"

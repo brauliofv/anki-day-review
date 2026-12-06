@@ -51,7 +51,8 @@ object AnkiDroidContract {
         val rawNoteFields: String = "",
         val deckName: String = "Colección Anki",
         val isCloze: Boolean = false,
-        val clozeOrdinal: Int = 1
+        val clozeOrdinal: Int = 1,
+        val failedToday: Boolean = false
     )
 
     fun getPersistentMediaDir(context: Context): File {
@@ -677,6 +678,25 @@ object AnkiDroidContract {
     }
 
     /**
+     * Recupera los IDs de tarjetas que tuvieron calificación Again (1) o Hard (2) hoy (solo lectura).
+     */
+    fun getFailedCardIdsToday(db: SQLiteDatabase, startDayMs: Long): Set<Long> {
+        val result = mutableSetOf<Long>()
+        try {
+            db.rawQuery(
+                "SELECT DISTINCT cid FROM revlog WHERE id >= ? AND ease IN (1, 2)",
+                arrayOf(startDayMs.toString())
+            ).use { c ->
+                while (c.moveToNext()) {
+                    result.add(c.getLong(0))
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
+    /**
      * Extrae los nombres de archivo de etiquetas [sound:archivo.mp3].
      */
     fun extractSoundFiles(text: String): List<String> {
@@ -781,7 +801,12 @@ object AnkiDroidContract {
     /**
      * Recupera el contenido de la tarjeta uniendo cards y notes en modo solo lectura.
      */
-    fun getCardContent(db: SQLiteDatabase, cardId: Long, deckNameMap: Map<Long, String> = emptyMap()): CardContent? {
+    fun getCardContent(
+        db: SQLiteDatabase,
+        cardId: Long,
+        deckNameMap: Map<Long, String> = emptyMap(),
+        failedToday: Boolean = false
+    ): CardContent? {
         val query = """
             SELECT c.id, c.did, c.ord, n.flds, n.mid
             FROM cards c
@@ -843,7 +868,8 @@ object AnkiDroidContract {
                     rawNoteFields = flds,
                     deckName = deckName,
                     isCloze = isCloze,
-                    clozeOrdinal = clozeOrd
+                    clozeOrdinal = clozeOrd,
+                    failedToday = failedToday
                 )
             }
         }
