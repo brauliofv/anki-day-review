@@ -441,7 +441,7 @@ object ContextualStoryService {
                     StorySegment(
                         text = text,
                         isTargetWord = item.optBoolean("isTargetWord", false),
-                        matchedWord = item.optString("matchedWord", "").ifBlank { null }
+                        matchedWord = item.optString("matchedWord", "").takeIf { it.isNotBlank() }
                     )
                 )
             }
@@ -465,7 +465,7 @@ object ContextualStoryService {
                     GlossaryEntry(
                         word = word,
                         meaningEs = meaningEs,
-                        note = g.optString("note", "").ifBlank { null }
+                        note = g.optString("note", "").takeIf { it.isNotBlank() }
                     )
                 )
             }

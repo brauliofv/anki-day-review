@@ -1816,32 +1816,32 @@ fun ColumnScope.ContextualReadingScreen(
                             if (selectedWords.isNotEmpty() && !isGenerating) {
                                 if (selectedTheme == "custom" && customTopic.isBlank()) {
                                     generateError = "Escribe un tema libre antes de generar."
-                                    return@Button
-                                }
-                                onStopAudio()
-                                isGenerating = true
-                                generateError = null
-                                showTranslation = false
-                                isClozeMode = false
-                                revealedBlanks = emptySet()
-                                scope.launch {
-                                    try {
-                                        val result = withContext(Dispatchers.IO) {
-                                            ContextualStoryService.generateStory(
-                                                backendBaseUrl = serverUrl,
-                                                words = selectedWords,
-                                                theme = selectedTheme,
-                                                level = selectedLevel,
-                                                style = selectedStyle,
-                                                customTopic = customTopic
-                                            )
+                                } else {
+                                    onStopAudio()
+                                    isGenerating = true
+                                    generateError = null
+                                    showTranslation = false
+                                    isClozeMode = false
+                                    revealedBlanks = emptySet()
+                                    scope.launch {
+                                        try {
+                                            val result = withContext(Dispatchers.IO) {
+                                                ContextualStoryService.generateStory(
+                                                    backendBaseUrl = serverUrl,
+                                                    words = selectedWords,
+                                                    theme = selectedTheme,
+                                                    level = selectedLevel,
+                                                    style = selectedStyle,
+                                                    customTopic = customTopic
+                                                )
+                                            }
+                                            generatedStory = result
+                                            historyList = ContextualStoryService.saveReadingToHistory(context, result)
+                                        } catch (e: Exception) {
+                                            generateError = e.message ?: "No se pudo conectar con el servidor."
+                                        } finally {
+                                            isGenerating = false
                                         }
-                                        generatedStory = result
-                                        historyList = ContextualStoryService.saveReadingToHistory(context, result)
-                                    } catch (e: Exception) {
-                                        generateError = e.message ?: "No se pudo conectar con el servidor."
-                                    } finally {
-                                        isGenerating = false
                                     }
                                 }
                             }
