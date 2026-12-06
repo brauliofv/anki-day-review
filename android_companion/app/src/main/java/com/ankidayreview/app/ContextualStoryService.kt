@@ -534,7 +534,8 @@ object ContextualStoryService {
             val list = mutableListOf<SavedReadingEntry>()
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue
-                val id = item.optString("id", "").ifBlank { continue }
+                val id = item.optString("id", "").trim()
+                if (id.isEmpty()) continue
                 val storyObj = item.optJSONObject("story") ?: continue
                 list.add(
                     SavedReadingEntry(
